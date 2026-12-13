@@ -271,6 +271,158 @@ const LithoGeometry = (() => {
     }, () => 1, 50);
   }
 
-  return { profiles, build, borderRamp, surfaceWidth, stl, modularPlan, modularPiece, modularClip, modularCoupon };
+  function puzzlePlan(options, bedX, bedY, bedZ, requested, { limit, tab, gap }) {
+    const radius = options.width / 2;
+    const border = options.border;
+    const outer = radius + options.max + Math.max(border?.rise ?? 0, border?.top?.rise ?? 0, border?.bottom?.rise ?? 0);
+    let best;
+    for (let sectors = requested || 3; sectors <= (requested || 64); sectors++) {
+      const arc = Math.PI * options.width / sectors;
+      if (arc < tab + 4) break;
+      const start = -arc / (2 * radius), end = (arc / 2 + tab * 0.55) / radius;
+      function bounds(rotation) {
+        const from = start + rotation, to = end + rotation;
+        const angles = [from, to];
+        for (let a = Math.ceil(from / (Math.PI / 2)) * (Math.PI / 2); a < to; a += Math.PI / 2) angles.push(a);
+        return [Math.sin, Math.cos].map(axis => {
+          const coordinates = angles.flatMap(angle => [radius * axis(angle), outer * axis(angle)]);
+          return Math.max(...coordinates) - Math.min(...coordinates);
+        });
+      }
+      if (bounds(0)[0] > limit) continue;
+      let orientation;
+      for (let degrees = 0; degrees <= 90; degrees++) {
+        const angle = degrees * Math.PI / 180;
+        const [x, y] = bounds(angle);
+        if (x <= bedX - 6 && y <= bedY - 6) {
+          const score = Math.max(x / (bedX - 6), y / (bedY - 6));
+          if (!orientation || score < orientation.score) orientation = { angle, x, y, score };
+        }
+      }
+      if (!orientation) continue;
+      for (let rows = 1; rows * sectors <= 120; rows++) {
+        const rowHeight = options.height / rows;
+        if (rowHeight < tab + 4) break;
+        const z = rowHeight + (rows > 1 ? tab * 0.55 : 0);
+        if (z > bedZ - 3) continue;
+        if (!best || rows * sectors < best.rows * best.sectors ||
+            (rows * sectors === best.rows * best.sectors && rows < best.rows)) {
+          best = { sectors, rows, rowHeight, arc, tab, gap,
+            bounds: [orientation.x, orientation.y, z], rotation: orientation.angle, puzzle: true };
+        }
+        break;
+      }
+    }
+    if (!best) throw new Error("No cabe un despiece con estos límites. Reduce la pestaña o amplía el volumen permitido.");
+    return best;
+  }
+
+  function puzzleOutline(w, h, tab, gap, bottomJoint, topJoint) {
+    const lobe = [[-.5,0],[-.25,0],[-.16,.12],[-.23,.31],[-.22,.45],[-.12,.53],
+      [0,.55],[.12,.53],[.22,.45],[.23,.31],[.16,.12],[.25,0],[.5,0]];
+    function edge(length, point, joined, female, start, end) {
+      if (!joined) return [start, end];
+      const curve = lobe.map(([along, depth], i) => {
+        const before = lobe[Math.max(0, i-1)], after = lobe[Math.min(i+1, lobe.length-1)];
+        const dx = after[0]-before[0], dy = after[1]-before[1];
+        const clearance = female ? gap / Math.hypot(dx, dy) : 0;
+        return point(length/2 + along*tab - clearance*dy, depth*tab + clearance*dx);
+      });
+      return [start, ...curve, end];
+    }
+    const bottom = bottomJoint ? gap : 0;
+    const bl=[gap,bottom], br=[w,bottom], tr=[w,h], tl=[gap,h];
+    return [
+      ...edge(w,(s,d)=>[s,d],bottomJoint,true,bl,br).slice(0,-1),
+      ...edge(h,(s,d)=>[w+d,s],true,false,br,tr).slice(0,-1),
+      ...edge(w,(s,d)=>[s,h+d],topJoint,false,tl,tr).reverse().slice(0,-1),
+      ...edge(h,(s,d)=>[d,s],true,true,bl,tl).reverse().slice(0,-1)
+    ];
+  }
+
+  function triangulatePuzzle(points, spacing) {
+    function cross(i,j,k) {
+      const [a,b,c]=[points[i],points[j],points[k]];
+      return (b[0]-a[0])*(c[1]-a[1])-(b[1]-a[1])*(c[0]-a[0]);
+    }
+    const boundary=points.map((_,i)=>i);
+    const ring=[...boundary];
+    let faces=[];
+    while (ring.length>3) {
+      const ear=ring.findIndex((b,i)=>{
+        const a=ring[(i+ring.length-1)%ring.length], c=ring[(i+1)%ring.length];
+        return cross(a,b,c)>1e-8 && !ring.some(p=>p!==a&&p!==b&&p!==c&&
+          cross(a,b,p)>=-1e-8&&cross(b,c,p)>=-1e-8&&cross(c,a,p)>=-1e-8);
+      });
+      if (ear<0) throw new Error("No se pudo triangular el encaje. Reduce la pestaña o la holgura.");
+      faces.push([ring[(ear+ring.length-1)%ring.length],ring[ear],ring[(ear+1)%ring.length]]);
+      ring.splice(ear,1);
+    }
+    faces.push(ring);
+    const key=(a,b)=>Math.min(a,b)+":"+Math.max(a,b);
+    for (let pass=0;pass<10;pass++) {
+      const mids=new Map(), next=[];
+      function midpoint(a,b) {
+        const p=points[a],q=points[b];
+        if (Math.hypot(p[0]-q[0],p[1]-q[1])<=spacing) return -1;
+        const id=key(a,b);
+        if(!mids.has(id)) { mids.set(id,points.length);points.push([(p[0]+q[0])/2,(p[1]+q[1])/2]); }
+        return mids.get(id);
+      }
+      for(const [a,b,c] of faces) {
+        const ab=midpoint(a,b),bc=midpoint(b,c),ca=midpoint(c,a);
+        if(ab>=0&&bc>=0&&ca>=0) next.push([a,ab,ca],[ab,b,bc],[ca,bc,c],[ab,bc,ca]);
+        else if(ab>=0&&bc>=0) next.push([ab,b,bc],[a,ab,bc],[a,bc,c]);
+        else if(bc>=0&&ca>=0) next.push([bc,c,ca],[b,bc,ca],[b,ca,a]);
+        else if(ca>=0&&ab>=0) next.push([ca,a,ab],[c,ca,ab],[c,ab,b]);
+        else if(ab>=0) next.push([a,ab,c],[ab,b,c]);
+        else if(bc>=0) next.push([b,bc,a],[bc,c,a]);
+        else if(ca>=0) next.push([c,ca,b],[ca,a,b]);
+        else next.push([a,b,c]);
+      }
+      if(!mids.size) break;
+      for(let i=boundary.length-1;i>=0;i--) {
+        const mid=mids.get(key(boundary[i],boundary[(i+1)%boundary.length]));
+        if(mid!==undefined) boundary.splice(i+1,0,mid);
+      }
+      faces=next;
+    }
+    return { faces,boundary };
+  }
+
+  function puzzlePiece(options, sample, plan, column, row) {
+    const { arc, rowHeight, tab, gap, rows, sectors }=plan;
+    const points=puzzleOutline(arc,rowHeight,tab,gap,row>0,row<rows-1);
+    const spacing = Math.max(2, Math.sqrt(Math.PI * options.width * options.height / 450000));
+    const {faces,boundary}=triangulatePuzzle(points, spacing);
+    const radius=options.width/2, border=options.border;
+    const bottom=border?.bottom??(border?.width ? border:null);
+    const top=border?.top??(border?.width ? border:null);
+    const vertices=new Float32Array(points.length*8), triangles=[];
+    for(let i=0;i<points.length;i++) {
+      const [u,v]=points[i];
+      const worldY=row*rowHeight+v;
+      const around=((column+u/arc)/sectors)%1;
+      const tone=sample(around,Math.min(1,Math.max(0,1-worldY/options.height)));
+      const base=options.min+(options.max-options.min)*(1-tone);
+      const thickness=Math.max(edgeThickness(worldY,bottom,base,options.max),edgeThickness(options.height-worldY,top,base,options.max));
+      const angle=(u-arc/2)/radius+(plan.rotation??0);
+      for(const [layer,r] of [radius+thickness,radius].entries()) {
+        const x=Math.sin(angle)*r,z=Math.cos(angle)*r;
+        vertices.set([x,v,z,thickness],(layer*points.length+i)*4);
+      }
+    }
+    const offset=points.length;
+    for(const [a,b,c] of faces) triangles.push(a,b,c,a+offset,c+offset,b+offset);
+    for(let i=0;i<boundary.length;i++) {
+      const a=boundary[i],b=boundary[(i+1)%boundary.length];
+      triangles.push(b,a,a+offset,b,a+offset,b+offset);
+    }
+    let bedY=Infinity;
+    for(let i=1;i<vertices.length;i+=4) bedY=Math.min(bedY,vertices[i]);
+    return {vertices,triangles:Uint32Array.from(triangles),options,bedY};
+  }
+
+  return { profiles, build, borderRamp, surfaceWidth, stl, modularPlan, modularPiece, modularClip, modularCoupon, puzzlePlan, puzzlePiece };
 })();
 if (typeof module !== "undefined") module.exports = LithoGeometry;

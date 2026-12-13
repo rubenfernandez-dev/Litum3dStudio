@@ -29,7 +29,7 @@ const mountControls = {
 const presetKey = "litum3d-presets-v1";
 const presetFields = [...controls, ...Object.values(mountControls), "flat-photos", "light"];
 const borderFields = ["border-width", "border-rise"];
-const modularFields = ["bed-x", "bed-y", "bed-z", "modular-sectors", "modular-gap"];
+const modularFields = ["bed-x", "bed-y", "bed-z", "modular-sectors", "modular-gap", "modular-limit", "modular-tab"];
 let visibleModularPlan = null;
 const edgeLabels = { top: "Superior", bottom: "Inferior", sides: "Laterales" };
 const borderEdges = Object.keys(edgeLabels);
@@ -342,12 +342,14 @@ function modularActive() {
 }
 
 function modularSettings(options) {
-  const [x, y, z, sectors, gap] = modularFields.map(id => {
+  const puzzle = $("modular-puzzle").checked;
+  const [x, y, z, sectors, gap, limit, tab] = (puzzle ? modularFields : modularFields.slice(0, 5)).map(id => {
     const input = $(id);
     if (!input.validity.valid || !input.value) throw new Error("Revisa las medidas de la impresora y el número de sectores.");
     return input.valueAsNumber;
   });
   if (sectors === 1 || sectors === 2) throw new Error("Elige auto o al menos tres sectores.");
+  if (puzzle) return LithoGeometry.puzzlePlan(options, x, y, z, sectors, { limit, tab, gap });
   return { ...LithoGeometry.modularPlan(options, x, y, z, sectors), gap };
 }
 
@@ -355,6 +357,12 @@ function updateModular(options) {
   visibleModularPlan = null;
   $("modular-export").disabled = true;
   if (!modularActive()) return;
+  const puzzle = $("modular-puzzle").checked;
+  $("modular-tab-field").hidden = !puzzle;
+  $("modular-limit-field").hidden = !puzzle;
+  $("modular-note").textContent = puzzle ?
+    "Los cantos encajan dentro del grosor de la pantalla. El ZIP incluye dos piezas de prueba." :
+    "Une los sectores a tope y pega los refuerzos curvos por dentro.";
   const status = $("modular-plan");
   status.removeAttribute("data-invalid");
   if (!options) {
@@ -379,6 +387,10 @@ function regenerate() {
   $("modular-options").hidden = !modular;
   $("lamp-section").hidden = modular;
   $("width").max = modular ? 1000 : 350;
+  $("width").step = modular ? 0.1 : 1;
+  if (modular && document.activeElement !== $("modular-circumference")) {
+    $("modular-circumference").value = $("width").value ? (Math.PI * $("width").valueAsNumber).toFixed(1) : "";
+  }
   $("height").max = modular ? 1000 : 350;
   $("export").hidden = modular;
   $("border-options").hidden = !$("border-enabled").checked;
@@ -673,7 +685,8 @@ $("preset-form").onsubmit = event => {
       Object.fromEntries(borderEdges.map(edge => [edge, $("border-" + edge + "-enabled").checked])) : null;
     const preset = {
       name, shape, lamp, backlight, border: $("border-enabled").checked,
-      independentBorders: $("border-independent").checked, edges, photoPositions, modular: modularActive(), values
+      independentBorders: $("border-independent").checked, edges, photoPositions,
+      modular: modularActive(), puzzle: $("modular-puzzle").checked, values
     };
     if (previous < 0) presets.push(preset);
     else presets[previous] = preset;
@@ -690,6 +703,7 @@ $("preset-load").onclick = () => {
     if (!preset) { refreshPresets(); return; }
     for (const id of presetFields) $(id).value = preset.values[id];
     $("modular-enabled").checked = preset.modular === true;
+    $("modular-puzzle").checked = preset.puzzle ?? !preset.modular;
     for (const id of modularFields) $(id).value = preset.values[id] ?? $(id).defaultValue;
     for (const id of [...borderFields, ...edgeMeasureFields, ...shapeFields]) $(id).value = preset.values[id] ?? $(id).defaultValue;
     $("border-independent").checked = preset.independentBorders === true;
@@ -819,7 +833,13 @@ for (const edge of borderEdges) {
 for (const id of ["border-enabled", ...borderFields, ...edgeMeasureFields, ...borderEdges.map(edge => "border-" + edge + "-enabled")]) {
   $(id).addEventListener("input", regenerate);
 }
-for (const id of ["modular-enabled", ...modularFields]) $(id).addEventListener("input", regenerate);
+for (const id of ["modular-enabled", "modular-puzzle", ...modularFields]) $(id).addEventListener("input", regenerate);
+$("modular-circumference").addEventListener("input", event => {
+  const circumference = event.target.valueAsNumber;
+  $("width").value = Number.isFinite(circumference) ? (circumference / Math.PI).toFixed(1) : "";
+  showPhoto();
+  regenerate();
+});
 $("border-independent").addEventListener("input", () => {
   if ($("border-independent").checked && !individualBordersConfigured) {
     for (const edge of borderEdges) for (const measure of ["width", "rise"]) {
@@ -989,20 +1009,32 @@ $("modular-export").onclick = () => {
     const number = value => String(value + 1).padStart(2, "0");
     for (let row = 0; row < plan.rows; row++) {
       for (let column = 0; column < plan.sectors; column++) {
-        const part = LithoGeometry.modularPiece(options, tone, plan, column, row);
+        const makePart = plan.puzzle ? LithoGeometry.puzzlePiece : LithoGeometry.modularPiece;
+        const part = makePart(options, tone, plan, column, row);
         files.push([`fila-${number(row)}-sector-${number(column)}.stl`, stl(part)]);
       }
     }
-    files.push(["refuerzo-interior.stl", stl(LithoGeometry.modularClip(options, plan, plan.gap))]);
-    files.push(["prueba-imprimir-dos.stl", stl(LithoGeometry.modularCoupon(options, plan))]);
+    if (plan.puzzle) {
+      const height = plan.tab + 14;
+      const coupon = { ...options, height, border: null, min: options.max };
+      const short = { ...plan, rows: 1, rowHeight: height, arc: plan.tab + 12, rotation: 0 };
+      files.push(["prueba-A.stl", stl(LithoGeometry.puzzlePiece(coupon, () => 1, short, 0, 0))]);
+      files.push(["prueba-B.stl", stl(LithoGeometry.puzzlePiece(coupon, () => 1, short, 1, 0))]);
+    } else {
+      files.push(["refuerzo-interior.stl", stl(LithoGeometry.modularClip(options, plan, plan.gap))]);
+      files.push(["prueba-imprimir-dos.stl", stl(LithoGeometry.modularCoupon(options, plan))]);
+    }
     const assembly = [
       `Pantalla de Ø ${options.width} mm interior por ${options.height} mm de alto.`,
       `${plan.sectors} sectores por fila, ${plan.rows} filas. Fila 01 = inferior.`,
       "Ordena los sectores por número alrededor de cada fila y junta el último con el primero.",
-      "Imprime dos cupones y un refuerzo antes de imprimir la pantalla completa.",
-      "Une los cantos a tope. Ajusta la holgura del refuerzo si el cupón lo necesita.",
-      "Pega los refuerzos por el interior, a caballo de las juntas, con adhesivo compatible con tu material.",
-      "Imprime varias copias del refuerzo y distribúyelas a lo largo de cada junta. Si hay varias filas, une también sus juntas horizontales.",
+      ...(plan.puzzle ? [
+        "Prueba primero los STL A y B. Acerca las piezas desde la dirección radial, como en un puzle plano. No fuerces el encaje.",
+        "Revisa la holgura, el encaje a contraluz y los voladizos en el laminador antes de imprimir todos los sectores."
+      ] : [
+        "Imprime dos cupones y un refuerzo antes de imprimir la pantalla completa.",
+        "Une los cantos a tope y pega los refuerzos por dentro, a caballo de las juntas."
+      ]),
       "Usa una base o estructura independiente que sostenga el portalámparas y el peso de la pantalla."
     ].join("\n");
     files.push(["montaje.txt", new TextEncoder().encode(assembly)]);
