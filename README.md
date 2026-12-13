@@ -55,3 +55,9 @@ El arco, el portavelas y el florero también admiten varias fotos. Puedes selecc
 En **Geometría**, elige un perfil de recipiente. **Portavelas** ofrece Redondo, Cuenco, Tulipa y Barril. **Florero** ofrece Clásico, Botella, Ánfora y Trompeta. El diámetro indicado corresponde a la base. El perfil elegido se guarda en los preajustes y se aplica al encuadre de las fotos y al STL.
 
 En **Borde perimetral**, deja desactivado **Ajustar bordes por separado** para usar las mismas medidas. Actívalo para configurar por separado **Superior**, **Inferior** y, en la placa o el arco, **Laterales**. Puedes apagar cualquiera de ellos. La configuración se guarda en los preajustes y se aplica al STL, incluida la exportación con soporte unido.
+
+## Pantallas cilíndricas por piezas
+
+En **Cilíndrica**, activa **Pantalla por piezas** e indica el diámetro interior, el alto y el volumen útil de tu impresora. Con el número de sectores en 0, el editor calcula los sectores y las filas que caben. Las líneas del visor indican dónde quedarán las juntas.
+
+Descarga el ZIP y abre cada STL en el laminador. Para una pantalla de 500 mm de diámetro interior y 180 mm de alto en una impresora de 220 × 220 × 220 mm, el editor propone 8 sectores de una fila. Abrir el ZIP no requiere conexión. Los refuerzos son piezas curvas que se pegan por el interior sobre uniones a tope. El ZIP incluye un cupón para imprimir dos veces y comprobar el ajuste con un refuerzo. Usa una base o estructura independiente para el portalámparas. El ajuste y la resistencia deben comprobarse con el material y la impresora finales.

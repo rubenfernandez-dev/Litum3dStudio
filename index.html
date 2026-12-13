@@ -76,6 +76,22 @@
         </div>
         <p class="control-note shape-note" id="shape-note" hidden></p>
       </section>
+      <section id="modular-section" hidden>
+        <h2>Pantalla por piezas</h2>
+        <label class="check"><input id="modular-enabled" type="checkbox"> Dividir para imprimir y montar</label>
+        <div id="modular-options" hidden>
+          <div class="fields">
+            <label>Cama X<span class="number"><input id="bed-x" type="number" min="60" max="1000" step="1" value="220"> <span>mm</span></span></label>
+            <label>Cama Y<span class="number"><input id="bed-y" type="number" min="60" max="1000" step="1" value="220"> <span>mm</span></span></label>
+            <label>Altura útil Z<span class="number"><input id="bed-z" type="number" min="50" max="1000" step="1" value="220"> <span>mm</span></span></label>
+            <label>Sectores (0 = auto)<span class="number"><input id="modular-sectors" type="number" min="0" max="64" step="1" value="0"></span></label>
+            <label>Holgura del refuerzo<span class="number"><input id="modular-gap" type="number" min="0" max="1" step="0.05" value="0.2"> <span>mm</span></span></label>
+          </div>
+          <p id="modular-plan" class="control-note border-note" role="status"></p>
+          <p class="control-note border-note">Une los sectores a tope y pega los refuerzos curvos por dentro. El ZIP incluye una prueba de unión. Usa una base o estructura independiente para el portalámparas.</p>
+          <div class="mount-actions"><button id="modular-export" type="button">Descargar piezas ZIP</button></div>
+        </div>
+      </section>
       <section>
         <h2>Grosor</h2>
         <div class="fields">

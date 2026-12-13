@@ -29,6 +29,8 @@ const mountControls = {
 const presetKey = "litum3d-presets-v1";
 const presetFields = [...controls, ...Object.values(mountControls), "flat-photos", "light"];
 const borderFields = ["border-width", "border-rise"];
+const modularFields = ["bed-x", "bed-y", "bed-z", "modular-sectors", "modular-gap"];
+let visibleModularPlan = null;
 const edgeLabels = { top: "Superior", bottom: "Inferior", sides: "Laterales" };
 const borderEdges = Object.keys(edgeLabels);
 const edgeMeasureFields = borderEdges.flatMap(edge => ["width", "rise"].map(measure => "border-" + edge + "-" + measure));
@@ -335,7 +337,50 @@ function settings() {
   return options;
 }
 
+function modularActive() {
+  return shape === "cylinder" && $("modular-enabled").checked;
+}
+
+function modularSettings(options) {
+  const [x, y, z, sectors, gap] = modularFields.map(id => {
+    const input = $(id);
+    if (!input.validity.valid || !input.value) throw new Error("Revisa las medidas de la impresora y el número de sectores.");
+    return input.valueAsNumber;
+  });
+  if (sectors === 1 || sectors === 2) throw new Error("Elige auto o al menos tres sectores.");
+  return { ...LithoGeometry.modularPlan(options, x, y, z, sectors), gap };
+}
+
+function updateModular(options) {
+  visibleModularPlan = null;
+  $("modular-export").disabled = true;
+  if (!modularActive()) return;
+  const status = $("modular-plan");
+  status.removeAttribute("data-invalid");
+  if (!options) {
+    status.textContent = "Revisa las medidas del modelo.";
+    return;
+  }
+  try {
+    const plan = modularSettings(options);
+    visibleModularPlan = plan;
+    const bounds = plan.bounds.map(value => (Math.ceil(value * 10) / 10).toLocaleString("es")).join(" × ");
+    status.textContent = `${plan.sectors * plan.rows} piezas · ${plan.sectors} sectores × ${plan.rows} filas · Hasta ${bounds} mm por pieza`;
+    $("modular-export").disabled = false;
+  } catch (error) {
+    status.textContent = error.message;
+    status.dataset.invalid = "true";
+  }
+}
+
 function regenerate() {
+  const modular = modularActive();
+  $("modular-section").hidden = shape !== "cylinder";
+  $("modular-options").hidden = !modular;
+  $("lamp-section").hidden = modular;
+  $("width").max = modular ? 1000 : 350;
+  $("height").max = modular ? 1000 : 350;
+  $("export").hidden = modular;
   $("border-options").hidden = !$("border-enabled").checked;
   const independent = $("border-independent").checked;
   $("border-shared").hidden = independent;
@@ -349,6 +394,7 @@ function regenerate() {
   try {
     mesh = buildPhotoMesh(settings());
   } catch (error) {
+    updateModular(null);
     $("status").textContent = error.message;
     if ($("border-enabled").checked && error.message.includes("borde")) {
       $("border-note").textContent = error.message;
@@ -365,6 +411,7 @@ function regenerate() {
   const { width, height } = mesh.options;
   $("size").textContent = `${shape !== "flat" ? "Ø " : ""}${width} × ${height} mm`;
   updateMount();
+  updateModular(mesh.options);
 }
 
 function mountSettings() {
@@ -378,7 +425,7 @@ function mountSettings() {
 }
 
 function updateMount() {
-  const active = LampMount.supports(shape) && $("lamp-enabled").checked;
+  const active = !modularActive() && LampMount.supports(shape) && $("lamp-enabled").checked;
   $("lamp-options").hidden = !active;
   const fit = $("lamp-fit");
   fit.textContent = "Mide el paso del portalámparas para ajustar el orificio.";
@@ -432,6 +479,7 @@ function createRenderer() {
     in vec3 model;
     in float thickness;
     uniform vec4 material;
+    uniform vec3 sectionGuides;
     uniform bool floorPass;
     out vec4 color;
     void main() {
@@ -454,12 +502,20 @@ function createRenderer() {
       float transmission=exp(-0.77*thickness);
       vec3 warm=vec3(1.0,0.68,0.36)*pow(transmission,0.65)*material.x*1.35;
       vec3 lit=relief*0.30 + warm;
-      color=vec4(mix(relief,lit,material.y),1.0);
+      vec3 appearance=mix(relief,lit,material.y);
+      if(sectionGuides.x>0.0) {
+        float column=atan(-model.x,-model.z)*sectionGuides.x/6.2831853;
+        float row=(model.y*sectionGuides.z+0.5)*sectionGuides.y;
+        float seam=1.0-smoothstep(0.008,0.035,abs(column-round(column)));
+        if(sectionGuides.y>1.0) seam=max(seam,1.0-smoothstep(0.008,0.035,abs(row-round(row))));
+        appearance=mix(appearance,vec3(0.12,0.26,0.28),seam*0.85);
+      }
+      color=vec4(appearance,1.0);
     }`));
   gl.linkProgram(program);
   if (!gl.getProgramParameter(program, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(program));
   gl.useProgram(program);
-  const uniforms = Object.fromEntries(["orbit", "view", "material", "floorPass"].map(key => [key, gl.getUniformLocation(program, key)]));
+  const uniforms = Object.fromEntries(["orbit", "view", "material", "floorPass", "sectionGuides"].map(key => [key, gl.getUniformLocation(program, key)]));
   const vertex = gl.createBuffer(), triangles = gl.createBuffer(), floor = gl.createBuffer();
   let count = 0;
   function useVertex(buffer) {
@@ -510,6 +566,8 @@ function createRenderer() {
       const fit = 4.5 * camera.zoom * Math.min(1, aspect);
       gl.uniform4f(uniforms.view, 1 / Math.max(mesh.options.width, mesh.options.height), fit / aspect, fit, 0);
       gl.uniform4f(uniforms.material, Number($("light").value) / 100, Number(backlight), 0, 0);
+      gl.uniform3f(uniforms.sectionGuides, visibleModularPlan?.sectors ?? 0, visibleModularPlan?.rows ?? 0,
+        Math.max(mesh.options.width, mesh.options.height) / mesh.options.height);
       useVertex(vertex);
       gl.uniform1i(uniforms.floorPass, 0);
       gl.drawElements(gl.TRIANGLES, count, gl.UNSIGNED_INT, 0);
@@ -594,9 +652,10 @@ $("preset-form").onsubmit = event => {
     $("preset-status").textContent = "Escribe un nombre para el preajuste.";
     return;
   }
-  const lamp = LampMount.supports(shape) && $("lamp-enabled").checked;
+  const lamp = !modularActive() && LampMount.supports(shape) && $("lamp-enabled").checked;
   try {
-    settings();
+    const options = settings();
+    if (modularActive()) modularSettings(options);
     if (lamp && !mountMesh) throw new Error("Revisa las medidas del soporte antes de guardar.");
   } catch (error) {
     $("preset-status").textContent = error.message;
@@ -605,7 +664,7 @@ $("preset-form").onsubmit = event => {
   try {
     const presets = readPresets();
     const previous = presets.findIndex(preset => preset.name === name);
-    const fields = [...presetFields, ...borderFields, ...edgeMeasureFields, ...shapeFields, ...vesselShapes.map(key => key + "-profile")];
+    const fields = [...presetFields, ...borderFields, ...edgeMeasureFields, ...shapeFields, ...modularFields, ...vesselShapes.map(key => key + "-profile")];
     const values = Object.fromEntries(fields.map(id => {
       const control = $(id);
       return [id, control.validity.valid && control.value ? control.value : control.defaultValue];
@@ -614,7 +673,7 @@ $("preset-form").onsubmit = event => {
       Object.fromEntries(borderEdges.map(edge => [edge, $("border-" + edge + "-enabled").checked])) : null;
     const preset = {
       name, shape, lamp, backlight, border: $("border-enabled").checked,
-      independentBorders: $("border-independent").checked, edges, photoPositions, values
+      independentBorders: $("border-independent").checked, edges, photoPositions, modular: modularActive(), values
     };
     if (previous < 0) presets.push(preset);
     else presets[previous] = preset;
@@ -630,6 +689,8 @@ $("preset-load").onclick = () => {
     const preset = readPresets().find(item => item.name === $("preset-list").value);
     if (!preset) { refreshPresets(); return; }
     for (const id of presetFields) $(id).value = preset.values[id];
+    $("modular-enabled").checked = preset.modular === true;
+    for (const id of modularFields) $(id).value = preset.values[id] ?? $(id).defaultValue;
     for (const id of [...borderFields, ...edgeMeasureFields, ...shapeFields]) $(id).value = preset.values[id] ?? $(id).defaultValue;
     $("border-independent").checked = preset.independentBorders === true;
     individualBordersConfigured = Boolean(preset.edges);
@@ -758,6 +819,7 @@ for (const edge of borderEdges) {
 for (const id of ["border-enabled", ...borderFields, ...edgeMeasureFields, ...borderEdges.map(edge => "border-" + edge + "-enabled")]) {
   $(id).addEventListener("input", regenerate);
 }
+for (const id of ["modular-enabled", ...modularFields]) $(id).addEventListener("input", regenerate);
 $("border-independent").addEventListener("input", () => {
   if ($("border-independent").checked && !individualBordersConfigured) {
     for (const edge of borderEdges) for (const measure of ["width", "rise"]) {
@@ -862,15 +924,94 @@ canvas.addEventListener("keydown", event => {
   };
   if (actions[event.key]) { event.preventDefault(); actions[event.key](); }
 });
-function downloadMesh(object, name, label) {
-  const url = URL.createObjectURL(new Blob([stl(object)], { type: "model/stl" }));
+function downloadBlob(blob, name) {
+  const url = URL.createObjectURL(blob);
   const link = document.createElement("a");
-  link.download = name + ".stl";
+  link.download = name;
   link.href = url;
   link.click();
   setTimeout(() => URL.revokeObjectURL(url), 30000);
+}
+
+function downloadMesh(object, name, label) {
+  downloadBlob(new Blob([stl(object)], { type: "model/stl" }), name + ".stl");
   $("status").textContent = label + " · " + new Intl.NumberFormat("es").format(object.triangles.length / 3) + " triángulos";
 }
+
+function zipArchive(files) {
+  const table = Uint32Array.from({ length: 256 }, (_, value) => {
+    for (let bit = 0; bit < 8; bit++) value = (value >>> 1) ^ (value & 1 ? 0xedb88320 : 0);
+    return value;
+  });
+  const encoder = new TextEncoder();
+  const parts = [], central = [];
+  let offset = 0, centralSize = 0;
+  for (const [filename, data] of files) {
+    const name = encoder.encode(filename);
+    const contents = new Uint8Array(data);
+    let crc = 0xffffffff;
+    for (const byte of contents) crc = (crc >>> 8) ^ table[(crc ^ byte) & 255];
+    crc ^= 0xffffffff;
+    const local = new DataView(new ArrayBuffer(30));
+    local.setUint32(0, 0x04034b50, true);
+    local.setUint16(4, 20, true);
+    local.setUint16(12, 33, true);
+    local.setUint32(14, crc, true);
+    local.setUint32(18, contents.length, true);
+    local.setUint32(22, contents.length, true);
+    local.setUint16(26, name.length, true);
+    parts.push(local.buffer, name, contents);
+    const entry = new DataView(new ArrayBuffer(46));
+    entry.setUint32(0, 0x02014b50, true);
+    entry.setUint16(4, 20, true);
+    new Uint8Array(entry.buffer).set(new Uint8Array(local.buffer, 4, 26), 6);
+    entry.setUint32(42, offset, true);
+    central.push(entry.buffer, name);
+    centralSize += 46 + name.length;
+    offset += 30 + name.length + contents.length;
+  }
+  const end = new DataView(new ArrayBuffer(22));
+  end.setUint32(0, 0x06054b50, true);
+  end.setUint16(8, files.length, true);
+  end.setUint16(10, files.length, true);
+  end.setUint32(12, centralSize, true);
+  end.setUint32(16, offset, true);
+  return new Blob([...parts, ...central, end.buffer], { type: "application/zip" });
+}
+
+$("modular-export").onclick = () => {
+  try {
+    const options = settings();
+    const plan = modularSettings(options);
+    const layout = photoLayout(options);
+    const tone = (u, v) => sample(u, v, options, layout);
+    const files = [];
+    const number = value => String(value + 1).padStart(2, "0");
+    for (let row = 0; row < plan.rows; row++) {
+      for (let column = 0; column < plan.sectors; column++) {
+        const part = LithoGeometry.modularPiece(options, tone, plan, column, row);
+        files.push([`fila-${number(row)}-sector-${number(column)}.stl`, stl(part)]);
+      }
+    }
+    files.push(["refuerzo-interior.stl", stl(LithoGeometry.modularClip(options, plan, plan.gap))]);
+    files.push(["prueba-imprimir-dos.stl", stl(LithoGeometry.modularCoupon(options, plan))]);
+    const assembly = [
+      `Pantalla de Ø ${options.width} mm interior por ${options.height} mm de alto.`,
+      `${plan.sectors} sectores por fila, ${plan.rows} filas. Fila 01 = inferior.`,
+      "Ordena los sectores por número alrededor de cada fila y junta el último con el primero.",
+      "Imprime dos cupones y un refuerzo antes de imprimir la pantalla completa.",
+      "Une los cantos a tope. Ajusta la holgura del refuerzo si el cupón lo necesita.",
+      "Pega los refuerzos por el interior, a caballo de las juntas, con adhesivo compatible con tu material.",
+      "Imprime varias copias del refuerzo y distribúyelas a lo largo de cada junta. Si hay varias filas, une también sus juntas horizontales.",
+      "Usa una base o estructura independiente que sostenga el portalámparas y el peso de la pantalla."
+    ].join("\n");
+    files.push(["montaje.txt", new TextEncoder().encode(assembly)]);
+    downloadBlob(zipArchive(files), `litum3d-modular-${options.width}mm.zip`);
+    $("status").textContent = "ZIP de pantalla modular preparado";
+  } catch (error) {
+    $("status").textContent = error.message;
+  }
+};
 function exportName() {
   const visible = photos.slice(0, panelCount()).filter(Boolean);
   if (visible.length > 1) return visible.length + "-fotos";
