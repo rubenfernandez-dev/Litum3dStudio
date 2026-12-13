@@ -185,7 +185,7 @@ const LithoGeometry = (() => {
     return mesh;
   }
 
-  function stl({ vertices, triangles, options, bedY = -options.height / 2 }) {
+  function stl({ vertices, triangles, options, bedY = vertices[1] }) {
     const buffer = new ArrayBuffer(84 + triangles.length / 3 * 50);
     const data = new DataView(buffer);
     new Uint8Array(buffer).set(new TextEncoder().encode("LITUM3D Studio | millimeters"));
@@ -208,6 +208,69 @@ const LithoGeometry = (() => {
     }
     return buffer;
   }
-  return { profiles, build, borderRamp, surfaceWidth, stl };
+
+  function modularPlan(options, bedX, bedY, bedZ, requested = 0) {
+    const border = options.border;
+    const radius = options.width / 2;
+    const outer = radius + options.max + Math.max(border?.rise ?? 0, border?.top?.rise ?? 0, border?.bottom?.rise ?? 0);
+    const span = sectors => {
+      const angle = Math.PI / sectors;
+      return [2 * outer * Math.sin(angle), outer - radius * Math.cos(angle)];
+    };
+    const fits = ([x, y]) => (x <= bedX - 6 && y <= bedY - 6) || (x <= bedY - 6 && y <= bedX - 6);
+    let sectors = requested || 3;
+    while (!requested && sectors < 64 && !fits(span(sectors))) sectors++;
+    if (!fits(span(sectors))) throw new Error("Aumenta el número de sectores o revisa el tamaño de la cama.");
+    const rows = Math.ceil(options.height / (bedZ - 3));
+    if (rows * sectors > 120) throw new Error("El ZIP admite hasta 120 piezas. Amplía el volumen de impresión o reduce las dimensiones.");
+    const rowHeight = options.height / rows;
+    const [x, y] = span(sectors);
+    const clipWidth = Math.min(24, 1.6 * Math.PI * options.width / sectors);
+    const clipHeight = Math.min(20, rowHeight);
+    if (!fits([clipWidth, 3])) throw new Error("El refuerzo de unión no cabe en la cama indicada.");
+    return { sectors, rows, rowHeight, bounds: [x, y, rowHeight], rotated: x > bedX - 6 || y > bedY - 6, clipWidth, clipHeight };
+  }
+
+  function modularPiece(options, sample, plan, column, row) {
+    const border = options.border;
+    const piece = build({
+      ...options, shape: "arc", "arc-angle": 360 / plan.sectors, height: plan.rowHeight, panels: 1,
+      border: {
+        bottom: row === 0 ? border?.bottom ?? (border?.width ? border : null) : null,
+        top: row === plan.rows - 1 ? border?.top ?? (border?.width ? border : null) : null
+      }
+    }, (u, v) => {
+      const around = (column + u) / plan.sectors;
+      const vertical = (plan.rows - 1 - row + v) / plan.rows;
+      if (around === 0 || around === 1) return (sample(0, vertical) + sample(1, vertical)) / 2;
+      return sample(around, vertical);
+    }, 200);
+    if (plan.rotated) {
+      for (let index = 0; index < piece.vertices.length; index += 4) {
+        const x = piece.vertices[index];
+        piece.vertices[index] = -piece.vertices[index + 2];
+        piece.vertices[index + 2] = x;
+      }
+    }
+    return piece;
+  }
+
+  function modularClip(options, plan, gap) {
+    const thickness = 2;
+    return build({
+      shape: "arc", width: options.width - 2 * (thickness + gap), height: plan.clipHeight,
+      "arc-angle": 360 * plan.clipWidth / (Math.PI * options.width), min: thickness, max: thickness
+    }, () => 1, 50);
+  }
+
+  function modularCoupon(options, plan) {
+    return build({
+      shape: "arc", width: options.width, height: plan.clipHeight,
+      "arc-angle": 180 * plan.clipWidth / (Math.PI * options.width),
+      min: options.max, max: options.max
+    }, () => 1, 50);
+  }
+
+  return { profiles, build, borderRamp, surfaceWidth, stl, modularPlan, modularPiece, modularClip, modularCoupon };
 })();
 if (typeof module !== "undefined") module.exports = LithoGeometry;
