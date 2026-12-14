@@ -29,7 +29,8 @@ const LithoGeometry = (() => {
     cylinder: { label: "Cilíndrica", icon: "◉", closed: true, preserveAspect: true, point: roundPoint },
     cone: { label: "Cónica", icon: "△", closed: true, field: "top",
       point: (u, v, t, o) => roundPoint(u, v, t, o, 1 - v * (1 - o.top / 100)) },
-    polygon: { label: "Poligonal", icon: "⬡", closed: true, field: "sides",
+    polygon: { label: "Poligonal", icon: "⬡", closed: true, field: "sides", preserveAspect: true,
+      surfaceWidth: o => o.sides * o.width * Math.sin(Math.PI / o.sides),
       segments: (count, o) => Math.ceil(count / o.sides) * o.sides,
       point(u, v, t, o) {
         const face = u * o.sides;

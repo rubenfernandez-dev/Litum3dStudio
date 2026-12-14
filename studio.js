@@ -184,6 +184,8 @@ function showPhoto() {
   $("invert").checked = photo?.invert ?? false;
   $("invert").disabled = !photo;
   $("image-editor").hidden = !photo;
+  $("photo-fit-field").hidden = shape !== "polygon";
+  $("photo-fit").value = photo?.fit ?? "contain";
   const thumb = $("thumb");
   const preview = thumb.getContext("2d");
   preview.fillStyle = "#101110";
@@ -193,14 +195,15 @@ function showPhoto() {
     const originalAspect = bitmap.width / bitmap.height;
     const fitted = photoLayout({
       shape, width: $("width").valueAsNumber, height: $("height").valueAsNumber,
-      panels: panelCount(), "arc-angle": $("arc-angle").valueAsNumber,
+      panels: panelCount(), sides: polygonFaces, "arc-angle": $("arc-angle").valueAsNumber,
       variant: $(shape + "-profile")?.value
     })?.aspect;
     const aspect = fitted > 0 && Number.isFinite(fitted) ? fitted : originalAspect;
     const height = Math.min(thumb.height, thumb.width / aspect);
     const width = height * aspect;
     const left = (thumb.width - width) / 2, top = (thumb.height - height) / 2;
-    const scale = Math.min(width / bitmap.width, height / bitmap.height) * photo["photo-zoom"] / 100;
+    const fit = shape === "polygon" && photo.fit === "cover" ? Math.max : Math.min;
+    const scale = fit(width / bitmap.width, height / bitmap.height) * photo["photo-zoom"] / 100;
     preview.save();
     preview.beginPath();
     preview.rect(left, top, width, height);
@@ -251,14 +254,15 @@ function renderSlots() {
   showPhoto();
 }
 
-function samplePhoto(index, u, v, aspect = null, widthScale = 1) {
+function samplePhoto(index, u, v, aspect = null, widthScale = 1, allowCrop = false) {
   const photo = photos[index];
   if (!photo) return 1;
   const raster = photo.raster;
   const zoom = photo["photo-zoom"] / 100;
   const ratio = aspect ? aspect / (raster.width / raster.height) : 1;
-  u = 0.5 + (u - 0.5) * Math.max(1, ratio) * widthScale / zoom;
-  v = 0.5 + (v - 0.5) * Math.max(1, 1 / ratio) / zoom;
+  const fit = allowCrop && photo.fit === "cover" ? Math.min : Math.max;
+  u = 0.5 + (u - 0.5) * fit(1, ratio) * widthScale / zoom;
+  v = 0.5 + (v - 0.5) * fit(1, 1 / ratio) / zoom;
   if (u < 0 || v < 0 || u > 1 || v > 1) return 1;
   const x = u * (raster.width - 1), y = v * (raster.height - 1);
   const ix = Math.floor(x), iy = Math.floor(y);
@@ -277,16 +281,18 @@ function sample(u, v, options, layout = photoLayout(options)) {
   const row = mapped?.v ?? v;
   const widthScale = mapped?.widthScale ?? 1;
   const aspect = layout?.aspect;
+  const allowCrop = options.shape === "polygon";
   if (count === 1) return samplePhoto(0, u, row, aspect, widthScale);
   const section = u * count;
   const seam = Math.round(section);
   if (Math.abs(section - seam) < 1e-8 &&
       (profiles[options.shape].closed || (seam > 0 && seam < count))) {
     const left = (seam + count - 1) % count;
-    return (samplePhoto(left, 1, row, aspect, widthScale) + samplePhoto(seam % count, 0, row, aspect, widthScale)) / 2;
+    return (samplePhoto(left, 1, row, aspect, widthScale, allowCrop) +
+      samplePhoto(seam % count, 0, row, aspect, widthScale, allowCrop)) / 2;
   }
   const index = Math.min(count - 1, Math.floor(section));
-  return samplePhoto(index, section - index, row, aspect, widthScale);
+  return samplePhoto(index, section - index, row, aspect, widthScale, allowCrop);
 }
 
 function buildPhotoMesh(options, resolution, connection) {
@@ -859,6 +865,13 @@ function editImage() {
   regenerate();
 }
 for (const id of [...photoControls, "invert"]) $(id).addEventListener("input", editImage);
+$("photo-fit").onchange = event => {
+  const photo = photos[activePhoto];
+  if (!photo) return;
+  photo.fit = event.target.value;
+  showPhoto();
+  regenerate();
+};
 $("rotate-image").onclick = () => {
   const photo = photos[activePhoto];
   photo.rotation = (photo.rotation + 1) % 4;
@@ -871,7 +884,7 @@ $("mirror-image").onclick = () => {
 };
 $("reset-image").onclick = () => {
   for (const id of photoControls) $(id).value = $(id).defaultValue;
-  Object.assign(photos[activePhoto], { rotation: 0, mirrored: false });
+  Object.assign(photos[activePhoto], { rotation: 0, mirrored: false, fit: "contain" });
   $("invert").checked = false;
   editImage();
 };
