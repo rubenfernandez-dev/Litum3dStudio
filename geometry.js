@@ -478,7 +478,8 @@ const LithoGeometry = (() => {
       const ids=[index];
       for (const [radial, rise] of plan.ring.profile) {
         ids.push(vertices.length/4+clipVertices.length/4);
-        clipVertices.push(Math.sin(angle)*(radius+radial),y+direction*rise,Math.cos(angle)*(radius+radial),3.7);
+        // Negative material tags are used only by the viewer, never by STL.
+        clipVertices.push(Math.sin(angle)*(radius+radial),y+direction*rise,Math.cos(angle)*(radius+radial),-8);
       }
       ids.push(index+offset);
       clipSections.set(index,{profile,ids});

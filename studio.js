@@ -34,6 +34,7 @@ const ringFields = ["ring-diameter", "ring-hole", "ring-count", "ring-shift"];
 let visibleModularPlan = null;
 let previewVersion = 0;
 let previewTimer;
+let viewedRingEdge = null;
 const edgeLabels = { top: "Superior", bottom: "Inferior", sides: "Laterales" };
 const borderEdges = Object.keys(edgeLabels);
 const edgeMeasureFields = borderEdges.flatMap(edge => ["width", "rise"].map(measure => "border-" + edge + "-" + measure));
@@ -403,9 +404,14 @@ function updateModular(options) {
   visibleModularPlan = null;
   $("modular-export").disabled = true;
   $("ring-trial-export").disabled = true;
-  if (!modularActive()) return;
+  $("ring-look").disabled = true;
+  if (!modularActive()) {
+    viewedRingEdge = null;
+    return;
+  }
   const puzzle = $("modular-puzzle").checked;
   const wantsRing = puzzle && $("ring-clip-enabled").checked;
+  if (!wantsRing) viewedRingEdge = null;
   const ringStatus = $("ring-status");
   ringStatus.hidden = true;
   ringStatus.removeAttribute("data-invalid");
@@ -442,10 +448,15 @@ function updateModular(options) {
     status.textContent = `${plan.sectors * plan.rows} piezas · ${plan.sectors} sectores × ${plan.rows} filas · Hasta ${bounds} mm por pieza`;
     $("modular-export").disabled = !visibleModularPlan;
     $("ring-trial-export").disabled = !plan.ring;
+    $("ring-look").disabled = !plan.ring || !renderer;
     if (plan.ring) {
       const clips = plan.sectors * plan.ring.count * (plan.ring.edge === "both" ? 2 : 1);
-      ringStatus.textContent = clips + " pestañas en la pantalla montada.";
+      ringStatus.textContent = clips + " pestañas en la pantalla montada. Mira el borde desde el interior.";
       ringStatus.hidden = false;
+      if (viewedRingEdge !== plan.ring.edge) {
+        viewedRingEdge = plan.ring.edge;
+        aimAtRing();
+      }
     }
     if (plan.ring && $("ring-preview").checked) {
       renderer?.upload(centerTrial(ringTrial(options, plan)));
@@ -457,6 +468,11 @@ function updateModular(options) {
     status.textContent = error.message;
     status.dataset.invalid = "true";
   }
+}
+
+function aimAtRing() {
+  camera.pitch = visibleModularPlan?.ring?.edge === "bottom" ? -0.84 : 0.84;
+  redraw();
 }
 
 function modularPartBuilder(options, plan) {
@@ -637,6 +653,10 @@ function createRenderer() {
       vec3 normal=normalize(cross(dFdx(position),dFdy(position)));
       float diffuse=max(dot(normal,normalize(vec3(-0.4,0.65,1.0))),0.0);
       vec3 relief=vec3(0.86,0.80,0.70)*(0.30+0.70*diffuse);
+      if(thickness < -2.0 && material.z > 0.5) {
+        color=vec4(vec3(0.15,0.76,1.0)*(0.64+0.36*diffuse),1.0);
+        return;
+      }
       if(thickness<0.0) {
         color=vec4(vec3(0.85,0.62,0.40)*(0.48+0.52*diffuse),1.0);
         return;
@@ -703,7 +723,7 @@ function createRenderer() {
       const { width: modelWidth, height: modelHeight } = displayed.options;
       const modelScale = Math.max(modelWidth, modelHeight);
       gl.uniform4f(uniforms.view, 1 / modelScale, fit / aspect, fit, 0);
-      gl.uniform4f(uniforms.material, Number($("light").value) / 100, Number(backlight), 0, 0);
+      gl.uniform4f(uniforms.material, Number($("light").value) / 100, Number(backlight), Number($("ring-highlight").checked), 0);
       useVertex(vertex);
       gl.uniform1i(uniforms.floorPass, 0);
       gl.drawElements(gl.TRIANGLES, count, gl.UNSIGNED_INT, 0);
@@ -966,6 +986,8 @@ for (const id of ["border-enabled", ...borderFields, ...edgeMeasureFields, ...bo
 }
 for (const id of ["modular-enabled", "modular-puzzle", "modular-explode", ...modularFields]) $(id).addEventListener("input", regenerate);
 for (const id of ["ring-clip-enabled", "ring-edge", "ring-placement", "ring-preview", ...ringFields]) $(id).addEventListener("input", regenerate);
+$("ring-highlight").oninput = redraw;
+$("ring-look").onclick = aimAtRing;
 $("ring-match").onclick = () => {
   const diameter = $("ring-diameter").valueAsNumber;
   if (!Number.isFinite(diameter)) return;
