@@ -69,3 +69,9 @@ La configuración inicial usa 220 × 220 × 220 mm de volumen y limita el ancho 
 En las formas poligonales, cada foto se encuadra según el ancho real y el alto de su cara. Por defecto, **Llenar cara** cubre la superficie con un recorte centrado. Usa los controles de posición y zoom para decidir qué parte queda visible. Elige **Foto completa** si prefieres conservar toda la imagen con márgenes. Cada cara conserva sus propios ajustes.
 
 En todas las geometrías, usa **Encuadre**, **Posición horizontal**, **Posición vertical** y **Zoom** sobre la foto seleccionada. El modo **Llenar espacio** recorta para cubrir la superficie y **Foto completa** conserva la imagen con margen. En el cono y los recipientes el encuadre sigue la variación del diámetro.
+
+### Enganche al aro metálico
+
+En **Pantalla por piezas → Cantos tipo puzle**, activa **Enganche a aro metálico**. La configuración inicial usa un aro exterior de 300 mm y un hueco de 3,70 mm, con la abertura de 3,08 mm de los clips ya probados. Elige el borde, la cantidad de clips por sector y su desplazamiento. La pantalla debe tener un diámetro cercano al del aro para que los clips puedan salir directamente de su canto.
+
+**Ver tramo de prueba en 3D** y **Exportar tramo de prueba** permiten inspeccionar el clip integrado. Al exportar la pantalla, las pestañas se integran en la malla de sus sectores exteriores. Prueba el tramo en la lámpara apagada y fría. La vista previa y el STL no validan la resistencia al peso o al calor.

@@ -318,7 +318,7 @@ const LithoGeometry = (() => {
     return best;
   }
 
-  function puzzleOutline(w, h, tab, gap, bottomJoint, topJoint) {
+  function puzzleOutline(w, h, tab, gap, bottomJoint, topJoint, clips = []) {
     const lobe = [[-.5,0],[-.25,0],[-.16,.12],[-.23,.31],[-.22,.45],[-.12,.53],
       [0,.55],[.12,.53],[.22,.45],[.23,.31],[.16,.12],[.25,0],[.5,0]];
     function edge(length, point, joined, female, start, end) {
@@ -333,12 +333,51 @@ const LithoGeometry = (() => {
     }
     const bottom = bottomJoint ? gap : 0;
     const bl=[gap,bottom], br=[w,bottom], tr=[w,h], tl=[gap,h];
+    const marks = y => clips.filter(clip => clip.y === y).flatMap(clip => [[clip.from,y],[clip.to,y]]);
     return [
-      ...edge(w,(s,d)=>[s,d],bottomJoint,true,bl,br).slice(0,-1),
+      ...(bottomJoint ? edge(w,(s,d)=>[s,d],true,true,bl,br).slice(0,-1) : [bl,...marks(0)]),
       ...edge(h,(s,d)=>[w+d,s],true,false,br,tr).slice(0,-1),
-      ...edge(w,(s,d)=>[s,h+d],topJoint,false,tl,tr).reverse().slice(0,-1),
+      ...(topJoint ? edge(w,(s,d)=>[s,h+d],true,false,tl,tr).reverse().slice(0,-1) : [tr,...marks(h).reverse()]),
       ...edge(h,(s,d)=>[d,s],true,true,bl,tl).reverse().slice(0,-1)
     ];
+  }
+
+  function ringClipProfile(shadeDiameter, ringDiameter, hole) {
+    const center = (ringDiameter - shadeDiameter - 3.5) / 2;
+    if (center < -12 || center > 3) throw new Error("El aro queda demasiado lejos del canto. Acerca el diámetro de la pantalla al del aro.");
+    const inner = hole / 2, outer = inner + 1.4;
+    const lip = Math.asin(3.08 / hole);
+    const lower = -Math.PI + lip, upper = Math.PI - lip;
+    const elevation = outer + 1.6;
+    function arc(radius, start, end) {
+      const steps = Math.ceil(Math.abs(end - start) * 7);
+      return Array.from({ length: steps + 1 }, (_, index) => {
+        const angle = start + (end - start) * index / steps;
+        return [center + radius * Math.cos(angle), elevation + radius * Math.sin(angle)];
+      });
+    }
+    const profile = [
+      ...arc(outer, -1.12, upper),
+      ...arc(inner, upper, lower),
+      ...arc(outer, lower, -2.02)
+    ];
+    return { profile, rise: elevation + outer, reach: outer + Math.abs(center) };
+  }
+
+  function clipIntervals(plan, row) {
+    const ring = plan.ring;
+    if (!ring) return [];
+    const edges = [];
+    if (row === 0 && ring.edge !== "top") edges.push(0);
+    if (row === plan.rows - 1 && ring.edge !== "bottom") edges.push(plan.rowHeight);
+    const step = plan.arc / ring.count;
+    if (step < 11 || Math.abs(ring.shift) + 5 > step / 2) {
+      throw new Error("Las pestañas se acercan a las juntas. Reduce la cantidad o el desplazamiento.");
+    }
+    return edges.flatMap(y => Array.from({length: ring.count}, (_, index) => {
+      const center = (index + 0.5) * step + ring.shift;
+      return { y, from:center-4, to:center+4 };
+    }));
   }
 
   function triangulatePuzzle(points, spacing) {
@@ -393,13 +432,16 @@ const LithoGeometry = (() => {
 
   function puzzlePiece(options, sample, plan, column, row) {
     const { arc, rowHeight, tab, gap, rows, sectors }=plan;
-    const points=puzzleOutline(arc,rowHeight,tab,gap,row>0,row<rows-1);
+    const clips=clipIntervals(plan,row);
+    const points=puzzleOutline(arc,rowHeight,tab,gap,row>0,row<rows-1,clips);
     const spacing = Math.max(2, Math.sqrt(Math.PI * options.width * options.height / 450000));
     const {faces,boundary}=triangulatePuzzle(points, spacing);
     const radius=options.width/2, border=options.border;
     const bottom=border?.bottom??(border?.width ? border:null);
     const top=border?.top??(border?.width ? border:null);
     const vertices=new Float32Array(points.length*8), triangles=[];
+    const clipVertices=[];
+    const angleAt = u => (u-arc/2)/radius+(plan.rotation??0);
     for(let i=0;i<points.length;i++) {
       const [u,v]=points[i];
       const worldY=row*rowHeight+v;
@@ -407,7 +449,7 @@ const LithoGeometry = (() => {
       const tone=sample(around,Math.min(1,Math.max(0,1-worldY/options.height)));
       const base=options.min+(options.max-options.min)*(1-tone);
       const thickness=Math.max(edgeThickness(worldY,bottom,base,options.max),edgeThickness(options.height-worldY,top,base,options.max));
-      const angle=(u-arc/2)/radius+(plan.rotation??0);
+      const angle=angleAt(u);
       for(const [layer,r] of [radius+thickness,radius].entries()) {
         const x=Math.sin(angle)*r,z=Math.cos(angle)*r;
         vertices.set([x,v,z,thickness],(layer*points.length+i)*4);
@@ -415,15 +457,65 @@ const LithoGeometry = (() => {
     }
     const offset=points.length;
     for(const [a,b,c] of faces) triangles.push(a,b,c,a+offset,c+offset,b+offset);
+    const clipSections=new Map();
+    function section(index) {
+      if (clipSections.has(index)) return clipSections.get(index);
+      const [u,y]=points[index];
+      const direction=y===0?-1:1;
+      const angle=angleAt(u);
+      const profile=[[vertices[index*4+3],0],...plan.ring.profile,[0,0]];
+      const ids=[index];
+      for (const [radial, rise] of plan.ring.profile) {
+        ids.push(vertices.length/4+clipVertices.length/4);
+        clipVertices.push(Math.sin(angle)*(radius+radial),y+direction*rise,Math.cos(angle)*(radius+radial),3.7);
+      }
+      ids.push(index+offset);
+      clipSections.set(index,{profile,ids});
+      return clipSections.get(index);
+    }
+    function cap(section, reverse) {
+      const {profile,ids}=section;
+      const area=profile.reduce((sum,[x,y],i)=>{
+        const [nx,ny]=profile[(i+1)%profile.length];
+        return sum+x*ny-y*nx;
+      },0);
+      const order=profile.map((_,i)=>i);
+      if(area<0) order.reverse();
+      const {faces}=triangulatePuzzle(order.map(i=>profile[i]),Infinity);
+      for(const face of faces) {
+        const [a,b,c]=face.map(i=>ids[order[i]]);
+        if(reverse !== (area<0)) triangles.push(a,c,b);
+        else triangles.push(a,b,c);
+      }
+    }
     for(let i=0;i<boundary.length;i++) {
       const a=boundary[i],b=boundary[(i+1)%boundary.length];
-      triangles.push(b,a,a+offset,b,a+offset,b+offset);
+      const [ax,ay]=points[a], [bx,by]=points[b];
+      const clip=clips.find(item=>ay===item.y && by===item.y &&
+        Math.min(ax,bx)>=item.from-1e-7 && Math.max(ax,bx)<=item.to+1e-7);
+      if (!clip) {
+        triangles.push(b,a,a+offset,b,a+offset,b+offset);
+        continue;
+      }
+      const first=section(a), second=section(b);
+      for(let k=0;k<first.ids.length-1;k++) {
+        triangles.push(second.ids[k],first.ids[k],first.ids[k+1],second.ids[k],first.ids[k+1],second.ids[k+1]);
+      }
+      const start=ax<bx?clip.from:clip.to, end=ax<bx?clip.to:clip.from;
+      if(Math.abs(ax-start)<1e-7) cap(first,true);
+      if(Math.abs(bx-end)<1e-7) cap(second,false);
+    }
+    let complete = vertices;
+    if (clipVertices.length) {
+      complete = new Float32Array(vertices.length + clipVertices.length);
+      complete.set(vertices);
+      complete.set(clipVertices, vertices.length);
     }
     let bedY=Infinity;
-    for(let i=1;i<vertices.length;i+=4) bedY=Math.min(bedY,vertices[i]);
-    return {vertices,triangles:Uint32Array.from(triangles),options,bedY};
+    for(let i=1;i<complete.length;i+=4) bedY=Math.min(bedY,complete[i]);
+    return {vertices:complete,triangles:Uint32Array.from(triangles),options,bedY};
   }
 
-  return { profiles, build, borderRamp, surfaceWidth, stl, modularPlan, modularPiece, modularClip, modularCoupon, puzzlePlan, puzzlePiece };
+  return { profiles, build, borderRamp, surfaceWidth, stl, modularPlan, modularPiece, modularClip, modularCoupon, puzzlePlan, puzzlePiece, ringClipProfile, clipIntervals };
 })();
 if (typeof module !== "undefined") module.exports = LithoGeometry;
