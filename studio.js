@@ -32,6 +32,8 @@ const borderFields = ["border-width", "border-rise"];
 const modularFields = ["bed-x", "bed-y", "bed-z", "modular-sectors", "modular-gap", "modular-limit", "modular-tab"];
 const ringFields = ["ring-diameter", "ring-hole", "ring-count", "ring-shift"];
 let visibleModularPlan = null;
+let previewVersion = 0;
+let previewTimer;
 const edgeLabels = { top: "Superior", bottom: "Inferior", sides: "Laterales" };
 const borderEdges = Object.keys(edgeLabels);
 const edgeMeasureFields = borderEdges.flatMap(edge => ["width", "rise"].map(measure => "border-" + edge + "-" + measure));
@@ -396,6 +398,8 @@ function modularSettings(options) {
 }
 
 function updateModular(options) {
+  const version = ++previewVersion;
+  clearTimeout(previewTimer);
   visibleModularPlan = null;
   $("modular-export").disabled = true;
   $("ring-trial-export").disabled = true;
@@ -421,10 +425,45 @@ function updateModular(options) {
     status.textContent = `${plan.sectors * plan.rows} piezas · ${plan.sectors} sectores × ${plan.rows} filas · Hasta ${bounds} mm por pieza`;
     $("modular-export").disabled = false;
     $("ring-trial-export").disabled = !plan.ring;
-    if (plan.ring && $("ring-preview").checked) renderer?.upload(centerTrial(ringTrial(options, plan)));
+    if (plan.ring && $("ring-preview").checked) {
+      renderer?.upload(centerTrial(ringTrial(options, plan)));
+    } else if (renderer) {
+      status.textContent += " · Preparando vista 3D";
+      previewTimer = setTimeout(() => buildModularPreview(options, plan, version, bounds), 160);
+    }
   } catch (error) {
     status.textContent = error.message;
     status.dataset.invalid = "true";
+  }
+}
+
+function modularPartBuilder(options, plan) {
+  const layout = photoLayout(options);
+  const tone = (u, v) => sample(u, v, options, layout);
+  const makePart = plan.puzzle ? LithoGeometry.puzzlePiece : LithoGeometry.modularPiece;
+  return (column, row) => makePart(options, tone, plan, column, row);
+}
+
+async function buildModularPreview(options, plan, version, bounds) {
+  try {
+    const pieces = [];
+    const buildPart = modularPartBuilder(options, plan);
+    for (let row = 0; row < plan.rows; row++) {
+      for (let column = 0; column < plan.sectors; column++) {
+        if (version !== previewVersion || !renderer) return;
+        pieces.push(buildPart(column, row));
+        await new Promise(resolve => setTimeout(resolve, 0));
+      }
+    }
+    if (version !== previewVersion || !renderer) return;
+    const separated = $("modular-explode").checked;
+    renderer.upload(LithoGeometry.assembleModular(options, plan, pieces, separated ? Math.max(6, options.width * 0.04) : 0));
+    $("modular-plan").textContent = `${pieces.length} piezas · ${plan.sectors} sectores × ${plan.rows} filas · Hasta ${bounds} mm por pieza · ${separated ? "Piezas separadas" : "Vista ensamblada"}`;
+    redraw();
+  } catch (error) {
+    if (version !== previewVersion) return;
+    $("modular-plan").textContent = "No se pudo preparar la vista por piezas. " + error.message;
+    $("modular-plan").dataset.invalid = "true";
   }
 }
 
@@ -560,7 +599,6 @@ function createRenderer() {
     in vec3 model;
     in float thickness;
     uniform vec4 material;
-    uniform vec3 sectionGuides;
     uniform bool floorPass;
     out vec4 color;
     void main() {
@@ -583,20 +621,12 @@ function createRenderer() {
       float transmission=exp(-0.77*thickness);
       vec3 warm=vec3(1.0,0.68,0.36)*pow(transmission,0.65)*material.x*1.35;
       vec3 lit=relief*0.30 + warm;
-      vec3 appearance=mix(relief,lit,material.y);
-      if(sectionGuides.x>0.0) {
-        float column=atan(-model.x,-model.z)*sectionGuides.x/6.2831853;
-        float row=(model.y*sectionGuides.z+0.5)*sectionGuides.y;
-        float seam=1.0-smoothstep(0.008,0.035,abs(column-round(column)));
-        if(sectionGuides.y>1.0) seam=max(seam,1.0-smoothstep(0.008,0.035,abs(row-round(row))));
-        appearance=mix(appearance,vec3(0.12,0.26,0.28),seam*0.85);
-      }
-      color=vec4(appearance,1.0);
+      color=vec4(mix(relief,lit,material.y),1.0);
     }`));
   gl.linkProgram(program);
   if (!gl.getProgramParameter(program, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(program));
   gl.useProgram(program);
-  const uniforms = Object.fromEntries(["orbit", "view", "material", "floorPass", "sectionGuides"].map(key => [key, gl.getUniformLocation(program, key)]));
+  const uniforms = Object.fromEntries(["orbit", "view", "material", "floorPass"].map(key => [key, gl.getUniformLocation(program, key)]));
   const vertex = gl.createBuffer(), triangles = gl.createBuffer(), floor = gl.createBuffer();
   let count = 0;
   let displayed;
@@ -651,8 +681,6 @@ function createRenderer() {
       const modelScale = Math.max(modelWidth, modelHeight);
       gl.uniform4f(uniforms.view, 1 / modelScale, fit / aspect, fit, 0);
       gl.uniform4f(uniforms.material, Number($("light").value) / 100, Number(backlight), 0, 0);
-      const guides = displayed === mesh ? visibleModularPlan : null;
-      gl.uniform3f(uniforms.sectionGuides, guides?.sectors ?? 0, guides?.rows ?? 0, modelScale / modelHeight);
       useVertex(vertex);
       gl.uniform1i(uniforms.floorPass, 0);
       gl.drawElements(gl.TRIANGLES, count, gl.UNSIGNED_INT, 0);
@@ -913,7 +941,7 @@ for (const edge of borderEdges) {
 for (const id of ["border-enabled", ...borderFields, ...edgeMeasureFields, ...borderEdges.map(edge => "border-" + edge + "-enabled")]) {
   $(id).addEventListener("input", regenerate);
 }
-for (const id of ["modular-enabled", "modular-puzzle", ...modularFields]) $(id).addEventListener("input", regenerate);
+for (const id of ["modular-enabled", "modular-puzzle", "modular-explode", ...modularFields]) $(id).addEventListener("input", regenerate);
 for (const id of ["ring-clip-enabled", "ring-edge", "ring-placement", "ring-preview", ...ringFields]) $(id).addEventListener("input", regenerate);
 $("ring-match").onclick = () => {
   const diameter = $("ring-diameter").valueAsNumber;
@@ -1106,14 +1134,12 @@ $("modular-export").onclick = () => {
   try {
     const options = settings();
     const plan = modularSettings(options);
-    const layout = photoLayout(options);
-    const tone = (u, v) => sample(u, v, options, layout);
+    const buildPart = modularPartBuilder(options, plan);
     const files = [];
     const number = value => String(value + 1).padStart(2, "0");
     for (let row = 0; row < plan.rows; row++) {
       for (let column = 0; column < plan.sectors; column++) {
-        const makePart = plan.puzzle ? LithoGeometry.puzzlePiece : LithoGeometry.modularPiece;
-        const part = makePart(options, tone, plan, column, row);
+        const part = buildPart(column, row);
         files.push([`fila-${number(row)}-sector-${number(column)}.stl`, stl(part)]);
       }
     }

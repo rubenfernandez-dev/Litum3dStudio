@@ -527,6 +527,35 @@ const LithoGeometry = (() => {
     return {vertices:complete,triangles:Uint32Array.from(triangles),options,bedY};
   }
 
-  return { profiles, build, borderRamp, surfaceWidth, stl, modularPlan, modularPiece, modularClip, modularCoupon, puzzlePlan, puzzlePiece, ringClipProfile, clipIntervals };
+  function assembleModular(options, plan, pieces, spread = 0) {
+    const vertices = new Float32Array(pieces.reduce((sum, piece) => sum + piece.vertices.length, 0));
+    const triangles = new Uint32Array(pieces.reduce((sum, piece) => sum + piece.triangles.length, 0));
+    let vertexOffset = 0, indexOffset = 0, bedY = Infinity;
+    const printRotation = plan.puzzle ? plan.rotation : plan.rotated ? -Math.PI / 2 : 0;
+    for (const [index, piece] of pieces.entries()) {
+      const column = index % plan.sectors;
+      const row = Math.floor(index / plan.sectors);
+      const angle = ((column + 0.5) / plan.sectors - 0.5) * tau - printRotation;
+      const c = Math.cos(angle), s = Math.sin(angle);
+      const bearing = angle + printRotation;
+      const offsetX = Math.sin(bearing) * spread, offsetZ = Math.cos(bearing) * spread;
+      const floor = row * plan.rowHeight - options.height / 2 + (plan.puzzle ? 0 : plan.rowHeight / 2) +
+        (row - (plan.rows - 1) / 2) * spread;
+      for (let i = 0; i < piece.vertices.length; i += 4) {
+        const x = piece.vertices[i], y = piece.vertices[i + 1] + floor, z = piece.vertices[i + 2];
+        const target = vertexOffset + i;
+        vertices[target] = x * c + z * s + offsetX;
+        vertices[target + 1] = y;
+        vertices[target + 2] = z * c - x * s + offsetZ;
+        vertices[target + 3] = piece.vertices[i + 3];
+        bedY = Math.min(bedY, y);
+      }
+      for (const i of piece.triangles) triangles[indexOffset++] = i + vertexOffset / 4;
+      vertexOffset += piece.vertices.length;
+    }
+    return { vertices, triangles, options, bedY };
+  }
+
+  return { profiles, build, borderRamp, surfaceWidth, stl, modularPlan, modularPiece, modularClip, modularCoupon, puzzlePlan, puzzlePiece, ringClipProfile, clipIntervals, assembleModular };
 })();
 if (typeof module !== "undefined") module.exports = LithoGeometry;
