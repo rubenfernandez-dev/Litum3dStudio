@@ -369,7 +369,7 @@ function modularActive() {
   return shape === "cylinder" && $("modular-enabled").checked;
 }
 
-function modularSettings(options) {
+function modularSettings(options, withRing = $("ring-clip-enabled").checked) {
   const puzzle = $("modular-puzzle").checked;
   const [x, y, z, sectors, gap, limit, tab] = (puzzle ? modularFields : modularFields.slice(0, 5)).map(id => {
     const input = $(id);
@@ -378,7 +378,7 @@ function modularSettings(options) {
   });
   if (sectors === 1 || sectors === 2) throw new Error("Elige auto o al menos tres sectores.");
   if (puzzle) {
-    if (!$("ring-clip-enabled").checked) return LithoGeometry.puzzlePlan(options, x, y, z, sectors, { limit, tab, gap });
+    if (!withRing) return LithoGeometry.puzzlePlan(options, x, y, z, sectors, { limit, tab, gap });
     const [diameter, hole, count, shift] = ringFields.map(id => {
       const input = $(id);
       if (!input.validity.valid || !input.value) throw new Error("Revisa las medidas del enganche.");
@@ -405,6 +405,14 @@ function updateModular(options) {
   $("ring-trial-export").disabled = true;
   if (!modularActive()) return;
   const puzzle = $("modular-puzzle").checked;
+  const wantsRing = puzzle && $("ring-clip-enabled").checked;
+  const ringStatus = $("ring-status");
+  ringStatus.hidden = true;
+  ringStatus.removeAttribute("data-invalid");
+  const diameter = $("ring-diameter").valueAsNumber;
+  const target = diameter + ($("ring-placement").value === "inside" ? 6 : 0);
+  $("ring-match").textContent = Number.isFinite(target) ?
+    "Ajustar pantalla a " + target.toLocaleString("es", {maximumFractionDigits: 1}) + " mm" : "Ajustar pantalla al aro";
   $("ring-clip-panel").hidden = !puzzle;
   $("ring-clip-settings").hidden = !$("ring-clip-enabled").checked;
   $("modular-tab-field").hidden = !puzzle;
@@ -419,12 +427,26 @@ function updateModular(options) {
     return;
   }
   try {
-    const plan = modularSettings(options);
-    visibleModularPlan = plan;
+    let plan;
+    try {
+      plan = modularSettings(options);
+      visibleModularPlan = plan;
+    } catch (error) {
+      if (!wantsRing) throw error;
+      ringStatus.textContent = error.message + " La vista muestra las piezas sin clips y la exportación queda pendiente.";
+      ringStatus.dataset.invalid = "true";
+      ringStatus.hidden = false;
+      plan = modularSettings(options, false);
+    }
     const bounds = plan.bounds.map(value => (Math.ceil(value * 10) / 10).toLocaleString("es")).join(" × ");
     status.textContent = `${plan.sectors * plan.rows} piezas · ${plan.sectors} sectores × ${plan.rows} filas · Hasta ${bounds} mm por pieza`;
-    $("modular-export").disabled = false;
+    $("modular-export").disabled = !visibleModularPlan;
     $("ring-trial-export").disabled = !plan.ring;
+    if (plan.ring) {
+      const clips = plan.sectors * plan.ring.count * (plan.ring.edge === "both" ? 2 : 1);
+      ringStatus.textContent = clips + " pestañas en la pantalla montada.";
+      ringStatus.hidden = false;
+    }
     if (plan.ring && $("ring-preview").checked) {
       renderer?.upload(centerTrial(ringTrial(options, plan)));
     } else if (renderer) {
@@ -530,7 +552,8 @@ function regenerate() {
   $("status").textContent = renderer ? "Las fotografías se procesan en tu navegador." : "Vista 3D no disponible. Puedes seguir exportando STL.";
   const { width, height } = mesh.options;
   $("size").textContent = `${shape !== "flat" ? "Ø " : ""}${width} × ${height} mm`;
-  updateMount();
+  if (modular) mountMesh = null;
+  else updateMount();
   updateModular(mesh.options);
 }
 
