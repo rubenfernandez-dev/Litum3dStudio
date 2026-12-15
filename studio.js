@@ -30,7 +30,11 @@ const presetKey = "litum3d-presets-v1";
 const presetFields = [...controls, ...Object.values(mountControls), "flat-photos", "light"];
 const borderFields = ["border-width", "border-rise"];
 const modularFields = ["bed-x", "bed-y", "bed-z", "modular-sectors", "modular-gap", "modular-limit", "modular-tab"];
+const ringFields = ["ring-diameter", "ring-hole", "ring-count", "ring-shift"];
 let visibleModularPlan = null;
+let previewVersion = 0;
+let previewTimer;
+let viewedRingEdge = null;
 const edgeLabels = { top: "Superior", bottom: "Inferior", sides: "Laterales" };
 const borderEdges = Object.keys(edgeLabels);
 const edgeMeasureFields = borderEdges.flatMap(edge => ["width", "rise"].map(measure => "border-" + edge + "-" + measure));
@@ -366,7 +370,7 @@ function modularActive() {
   return shape === "cylinder" && $("modular-enabled").checked;
 }
 
-function modularSettings(options) {
+function modularSettings(options, withRing = $("ring-clip-enabled").checked) {
   const puzzle = $("modular-puzzle").checked;
   const [x, y, z, sectors, gap, limit, tab] = (puzzle ? modularFields : modularFields.slice(0, 5)).map(id => {
     const input = $(id);
@@ -374,15 +378,49 @@ function modularSettings(options) {
     return input.valueAsNumber;
   });
   if (sectors === 1 || sectors === 2) throw new Error("Elige auto o al menos tres sectores.");
-  if (puzzle) return LithoGeometry.puzzlePlan(options, x, y, z, sectors, { limit, tab, gap });
+  if (puzzle) {
+    if (!withRing) return LithoGeometry.puzzlePlan(options, x, y, z, sectors, { limit, tab, gap });
+    const [diameter, hole, count, shift] = ringFields.map(id => {
+      const input = $(id);
+      if (!input.validity.valid || !input.value) throw new Error("Revisa las medidas del enganche.");
+      return input.valueAsNumber;
+    });
+    const edge = $("ring-edge").value;
+    const ring = { ...LithoGeometry.ringClipProfile(options.width, diameter, hole, $("ring-placement").value), edge, count, shift };
+    const extraHeight = ring.rise * (edge === "both" ? 2 : 1);
+    const plan = LithoGeometry.puzzlePlan(options, x - ring.reach, y - ring.reach, z - extraHeight, sectors, { limit, tab, gap });
+    plan.ring = ring;
+    LithoGeometry.clipIntervals(plan, 0);
+    LithoGeometry.clipIntervals(plan, plan.rows - 1);
+    plan.bounds = [plan.bounds[0] + ring.reach, plan.bounds[1] + ring.reach, plan.bounds[2] + extraHeight];
+    return plan;
+  }
   return { ...LithoGeometry.modularPlan(options, x, y, z, sectors), gap };
 }
 
 function updateModular(options) {
+  const version = ++previewVersion;
+  clearTimeout(previewTimer);
   visibleModularPlan = null;
   $("modular-export").disabled = true;
-  if (!modularActive()) return;
+  $("ring-trial-export").disabled = true;
+  $("ring-look").disabled = true;
+  if (!modularActive()) {
+    viewedRingEdge = null;
+    return;
+  }
   const puzzle = $("modular-puzzle").checked;
+  const wantsRing = puzzle && $("ring-clip-enabled").checked;
+  if (!wantsRing) viewedRingEdge = null;
+  const ringStatus = $("ring-status");
+  ringStatus.hidden = true;
+  ringStatus.removeAttribute("data-invalid");
+  const diameter = $("ring-diameter").valueAsNumber;
+  const target = diameter + ($("ring-placement").value === "inside" ? 6 : 0);
+  $("ring-match").textContent = Number.isFinite(target) ?
+    "Ajustar pantalla a " + target.toLocaleString("es", {maximumFractionDigits: 1}) + " mm" : "Ajustar pantalla al aro";
+  $("ring-clip-panel").hidden = !puzzle;
+  $("ring-clip-settings").hidden = !$("ring-clip-enabled").checked;
   $("modular-tab-field").hidden = !puzzle;
   $("modular-limit-field").hidden = !puzzle;
   $("modular-note").textContent = puzzle ?
@@ -395,15 +433,98 @@ function updateModular(options) {
     return;
   }
   try {
-    const plan = modularSettings(options);
-    visibleModularPlan = plan;
+    let plan;
+    try {
+      plan = modularSettings(options);
+      visibleModularPlan = plan;
+    } catch (error) {
+      if (!wantsRing) throw error;
+      ringStatus.textContent = error.message + " La vista muestra las piezas sin clips y la exportación queda pendiente.";
+      ringStatus.dataset.invalid = "true";
+      ringStatus.hidden = false;
+      plan = modularSettings(options, false);
+    }
     const bounds = plan.bounds.map(value => (Math.ceil(value * 10) / 10).toLocaleString("es")).join(" × ");
     status.textContent = `${plan.sectors * plan.rows} piezas · ${plan.sectors} sectores × ${plan.rows} filas · Hasta ${bounds} mm por pieza`;
-    $("modular-export").disabled = false;
+    $("modular-export").disabled = !visibleModularPlan;
+    $("ring-trial-export").disabled = !plan.ring;
+    $("ring-look").disabled = !plan.ring || !renderer;
+    if (plan.ring) {
+      const clips = plan.sectors * plan.ring.count * (plan.ring.edge === "both" ? 2 : 1);
+      ringStatus.textContent = clips + " pestañas en la pantalla montada. Mira el borde desde el interior.";
+      ringStatus.hidden = false;
+      if (viewedRingEdge !== plan.ring.edge) {
+        viewedRingEdge = plan.ring.edge;
+        aimAtRing();
+      }
+    }
+    if (plan.ring && $("ring-preview").checked) {
+      renderer?.upload(centerTrial(ringTrial(options, plan)));
+    } else if (renderer) {
+      status.textContent += " · Preparando vista 3D";
+      previewTimer = setTimeout(() => buildModularPreview(options, plan, version, bounds), 160);
+    }
   } catch (error) {
     status.textContent = error.message;
     status.dataset.invalid = "true";
   }
+}
+
+function aimAtRing() {
+  camera.pitch = visibleModularPlan?.ring?.edge === "bottom" ? -0.84 : 0.84;
+  redraw();
+}
+
+function modularPartBuilder(options, plan) {
+  const layout = photoLayout(options);
+  const tone = (u, v) => sample(u, v, options, layout);
+  const makePart = plan.puzzle ? LithoGeometry.puzzlePiece : LithoGeometry.modularPiece;
+  return (column, row) => makePart(options, tone, plan, column, row);
+}
+
+async function buildModularPreview(options, plan, version, bounds) {
+  try {
+    const pieces = [];
+    const buildPart = modularPartBuilder(options, plan);
+    for (let row = 0; row < plan.rows; row++) {
+      for (let column = 0; column < plan.sectors; column++) {
+        if (version !== previewVersion || !renderer) return;
+        pieces.push(buildPart(column, row));
+        await new Promise(resolve => setTimeout(resolve, 0));
+      }
+    }
+    if (version !== previewVersion || !renderer) return;
+    const separated = $("modular-explode").checked;
+    renderer.upload(LithoGeometry.assembleModular(options, plan, pieces, separated ? Math.max(6, options.width * 0.04) : 0));
+    $("modular-plan").textContent = `${pieces.length} piezas · ${plan.sectors} sectores × ${plan.rows} filas · Hasta ${bounds} mm por pieza · ${separated ? "Piezas separadas" : "Vista ensamblada"}`;
+    redraw();
+  } catch (error) {
+    if (version !== previewVersion) return;
+    $("modular-plan").textContent = "No se pudo preparar la vista por piezas. " + error.message;
+    $("modular-plan").dataset.invalid = "true";
+  }
+}
+
+function ringTrial(options, plan) {
+  const height = plan.tab + 12;
+  const settings = { ...options, height };
+  const ring = { ...plan.ring, count: 1, shift: 0, edge: plan.ring.edge === "bottom" ? "bottom" : "top" };
+  const trial = { ...plan, ring, arc: plan.tab + 14, rowHeight: height, rows: 1, rotation: 0 };
+  return LithoGeometry.puzzlePiece(settings, () => 0.55, trial, 0, 0);
+}
+
+function centerTrial(trial) {
+  const min = [Infinity, Infinity, Infinity], max = [-Infinity, -Infinity, -Infinity];
+  for (let index = 0; index < trial.vertices.length; index += 4) for (let axis = 0; axis < 3; axis++) {
+    min[axis] = Math.min(min[axis], trial.vertices[index + axis]);
+    max[axis] = Math.max(max[axis], trial.vertices[index + axis]);
+  }
+  for (let index = 0; index < trial.vertices.length; index += 4) for (let axis = 0; axis < 3; axis++) {
+    trial.vertices[index + axis] -= (min[axis] + max[axis]) / 2;
+  }
+  trial.options = { ...trial.options, width: max[0] - min[0], height: max[1] - min[1] };
+  trial.bedY = -trial.options.height / 2;
+  return trial;
 }
 
 function regenerate() {
@@ -447,7 +568,8 @@ function regenerate() {
   $("status").textContent = renderer ? "Las fotografías se procesan en tu navegador." : "Vista 3D no disponible. Puedes seguir exportando STL.";
   const { width, height } = mesh.options;
   $("size").textContent = `${shape !== "flat" ? "Ø " : ""}${width} × ${height} mm`;
-  updateMount();
+  if (modular) mountMesh = null;
+  else updateMount();
   updateModular(mesh.options);
 }
 
@@ -516,7 +638,6 @@ function createRenderer() {
     in vec3 model;
     in float thickness;
     uniform vec4 material;
-    uniform vec3 sectionGuides;
     uniform bool floorPass;
     out vec4 color;
     void main() {
@@ -532,6 +653,10 @@ function createRenderer() {
       vec3 normal=normalize(cross(dFdx(position),dFdy(position)));
       float diffuse=max(dot(normal,normalize(vec3(-0.4,0.65,1.0))),0.0);
       vec3 relief=vec3(0.86,0.80,0.70)*(0.30+0.70*diffuse);
+      if(thickness < -2.0 && material.z > 0.5) {
+        color=vec4(vec3(0.15,0.76,1.0)*(0.64+0.36*diffuse),1.0);
+        return;
+      }
       if(thickness<0.0) {
         color=vec4(vec3(0.85,0.62,0.40)*(0.48+0.52*diffuse),1.0);
         return;
@@ -539,22 +664,15 @@ function createRenderer() {
       float transmission=exp(-0.77*thickness);
       vec3 warm=vec3(1.0,0.68,0.36)*pow(transmission,0.65)*material.x*1.35;
       vec3 lit=relief*0.30 + warm;
-      vec3 appearance=mix(relief,lit,material.y);
-      if(sectionGuides.x>0.0) {
-        float column=atan(-model.x,-model.z)*sectionGuides.x/6.2831853;
-        float row=(model.y*sectionGuides.z+0.5)*sectionGuides.y;
-        float seam=1.0-smoothstep(0.008,0.035,abs(column-round(column)));
-        if(sectionGuides.y>1.0) seam=max(seam,1.0-smoothstep(0.008,0.035,abs(row-round(row))));
-        appearance=mix(appearance,vec3(0.12,0.26,0.28),seam*0.85);
-      }
-      color=vec4(appearance,1.0);
+      color=vec4(mix(relief,lit,material.y),1.0);
     }`));
   gl.linkProgram(program);
   if (!gl.getProgramParameter(program, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(program));
   gl.useProgram(program);
-  const uniforms = Object.fromEntries(["orbit", "view", "material", "floorPass", "sectionGuides"].map(key => [key, gl.getUniformLocation(program, key)]));
+  const uniforms = Object.fromEntries(["orbit", "view", "material", "floorPass"].map(key => [key, gl.getUniformLocation(program, key)]));
   const vertex = gl.createBuffer(), triangles = gl.createBuffer(), floor = gl.createBuffer();
   let count = 0;
+  let displayed;
   function useVertex(buffer) {
     gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
     gl.enableVertexAttribArray(0);
@@ -562,6 +680,7 @@ function createRenderer() {
   }
   return {
     upload(next, support) {
+      displayed = next;
       let points = next.vertices;
       let indices = next.triangles;
       if (support) {
@@ -601,10 +720,10 @@ function createRenderer() {
       gl.uniform4f(uniforms.orbit, Math.cos(camera.yaw), Math.sin(camera.yaw), Math.cos(camera.pitch), Math.sin(camera.pitch));
       const aspect = width / height;
       const fit = 4.5 * camera.zoom * Math.min(1, aspect);
-      gl.uniform4f(uniforms.view, 1 / Math.max(mesh.options.width, mesh.options.height), fit / aspect, fit, 0);
-      gl.uniform4f(uniforms.material, Number($("light").value) / 100, Number(backlight), 0, 0);
-      gl.uniform3f(uniforms.sectionGuides, visibleModularPlan?.sectors ?? 0, visibleModularPlan?.rows ?? 0,
-        Math.max(mesh.options.width, mesh.options.height) / mesh.options.height);
+      const { width: modelWidth, height: modelHeight } = displayed.options;
+      const modelScale = Math.max(modelWidth, modelHeight);
+      gl.uniform4f(uniforms.view, 1 / modelScale, fit / aspect, fit, 0);
+      gl.uniform4f(uniforms.material, Number($("light").value) / 100, Number(backlight), Number($("ring-highlight").checked), 0);
       useVertex(vertex);
       gl.uniform1i(uniforms.floorPass, 0);
       gl.drawElements(gl.TRIANGLES, count, gl.UNSIGNED_INT, 0);
@@ -701,7 +820,7 @@ $("preset-form").onsubmit = event => {
   try {
     const presets = readPresets();
     const previous = presets.findIndex(preset => preset.name === name);
-    const fields = [...presetFields, ...borderFields, ...edgeMeasureFields, ...shapeFields, ...modularFields, ...vesselShapes.map(key => key + "-profile")];
+    const fields = [...presetFields, ...borderFields, ...edgeMeasureFields, ...shapeFields, ...modularFields, ...ringFields, ...vesselShapes.map(key => key + "-profile")];
     const values = Object.fromEntries(fields.map(id => {
       const control = $(id);
       return [id, control.validity.valid && control.value ? control.value : control.defaultValue];
@@ -711,7 +830,9 @@ $("preset-form").onsubmit = event => {
     const preset = {
       name, shape, lamp, backlight, border: $("border-enabled").checked,
       independentBorders: $("border-independent").checked, edges, photoPositions,
-      modular: modularActive(), puzzle: $("modular-puzzle").checked, values
+      modular: modularActive(), puzzle: $("modular-puzzle").checked,
+      ringClip: $("ring-clip-enabled").checked, ringEdge: $("ring-edge").value,
+      ringPlacement: $("ring-placement").value, values
     };
     if (previous < 0) presets.push(preset);
     else presets[previous] = preset;
@@ -730,6 +851,11 @@ $("preset-load").onclick = () => {
     $("modular-enabled").checked = preset.modular === true;
     $("modular-puzzle").checked = preset.puzzle ?? !preset.modular;
     for (const id of modularFields) $(id).value = preset.values[id] ?? $(id).defaultValue;
+    for (const id of ringFields) $(id).value = preset.values[id] ?? $(id).defaultValue;
+    $("ring-clip-enabled").checked = preset.ringClip === true;
+    $("ring-edge").value = preset.ringEdge ?? "top";
+    $("ring-placement").value = preset.ringPlacement ?? (preset.ringClip ? "outside" : "inside");
+    $("ring-preview").checked = false;
     for (const id of [...borderFields, ...edgeMeasureFields, ...shapeFields]) $(id).value = preset.values[id] ?? $(id).defaultValue;
     $("border-independent").checked = preset.independentBorders === true;
     individualBordersConfigured = Boolean(preset.edges);
@@ -858,7 +984,16 @@ for (const edge of borderEdges) {
 for (const id of ["border-enabled", ...borderFields, ...edgeMeasureFields, ...borderEdges.map(edge => "border-" + edge + "-enabled")]) {
   $(id).addEventListener("input", regenerate);
 }
-for (const id of ["modular-enabled", "modular-puzzle", ...modularFields]) $(id).addEventListener("input", regenerate);
+for (const id of ["modular-enabled", "modular-puzzle", "modular-explode", ...modularFields]) $(id).addEventListener("input", regenerate);
+for (const id of ["ring-clip-enabled", "ring-edge", "ring-placement", "ring-preview", ...ringFields]) $(id).addEventListener("input", regenerate);
+$("ring-highlight").oninput = redraw;
+$("ring-look").onclick = aimAtRing;
+$("ring-match").onclick = () => {
+  const diameter = $("ring-diameter").valueAsNumber;
+  if (!Number.isFinite(diameter)) return;
+  $("width").value = diameter + ($("ring-placement").value === "inside" ? 6 : 0);
+  regenerate();
+};
 $("modular-circumference").addEventListener("input", event => {
   const circumference = event.target.valueAsNumber;
   $("width").value = Number.isFinite(circumference) ? (circumference / Math.PI).toFixed(1) : "";
@@ -1044,14 +1179,12 @@ $("modular-export").onclick = () => {
   try {
     const options = settings();
     const plan = modularSettings(options);
-    const layout = photoLayout(options);
-    const tone = (u, v) => sample(u, v, options, layout);
+    const buildPart = modularPartBuilder(options, plan);
     const files = [];
     const number = value => String(value + 1).padStart(2, "0");
     for (let row = 0; row < plan.rows; row++) {
       for (let column = 0; column < plan.sectors; column++) {
-        const makePart = plan.puzzle ? LithoGeometry.puzzlePiece : LithoGeometry.modularPiece;
-        const part = makePart(options, tone, plan, column, row);
+        const part = buildPart(column, row);
         files.push([`fila-${number(row)}-sector-${number(column)}.stl`, stl(part)]);
       }
     }
@@ -1061,6 +1194,7 @@ $("modular-export").onclick = () => {
       const short = { ...plan, rows: 1, rowHeight: height, arc: plan.tab + 12, rotation: 0 };
       files.push(["prueba-A.stl", stl(LithoGeometry.puzzlePiece(coupon, () => 1, short, 0, 0))]);
       files.push(["prueba-B.stl", stl(LithoGeometry.puzzlePiece(coupon, () => 1, short, 1, 0))]);
+      if (plan.ring) files.push(["prueba-enganche-aro.stl", stl(ringTrial(options, plan))]);
     } else {
       files.push(["refuerzo-interior.stl", stl(LithoGeometry.modularClip(options, plan, plan.gap))]);
       files.push(["prueba-imprimir-dos.stl", stl(LithoGeometry.modularCoupon(options, plan))]);
@@ -1076,11 +1210,22 @@ $("modular-export").onclick = () => {
         "Imprime dos cupones y un refuerzo antes de imprimir la pantalla completa.",
         "Une los cantos a tope y pega los refuerzos por dentro, a caballo de las juntas."
       ]),
-      "Usa una base o estructura independiente que sostenga el portalámparas y el peso de la pantalla."
+      ...(plan.ring ? [
+        "Prueba el tramo con enganche sobre el aro metálico original, con la lámpara apagada y fría.",
+        "Comprueba el peso y la fijación del conjunto antes de usar los clips como soporte."
+      ] : ["Usa una base o estructura independiente que sostenga el portalámparas y el peso de la pantalla."])
     ].join("\n");
     files.push(["montaje.txt", new TextEncoder().encode(assembly)]);
     downloadBlob(zipArchive(files), `litum3d-modular-${options.width}mm.zip`);
     $("status").textContent = "ZIP de pantalla modular preparado";
+  } catch (error) {
+    $("status").textContent = error.message;
+  }
+};
+$("ring-trial-export").onclick = () => {
+  if (!visibleModularPlan?.ring) return;
+  try {
+    downloadMesh(ringTrial(settings(), visibleModularPlan), "litum3d-prueba-enganche-aro", "Prueba de enganche preparada");
   } catch (error) {
     $("status").textContent = error.message;
   }

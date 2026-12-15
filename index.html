@@ -100,6 +100,28 @@
           </div>
           <p id="modular-plan" class="control-note border-note" role="status"></p>
           <p id="modular-note" class="control-note border-note"></p>
+          <label class="check"><input id="modular-explode" type="checkbox"> Separar las piezas en la vista</label>
+          <div id="ring-clip-panel" hidden>
+            <label class="check"><input id="ring-clip-enabled" type="checkbox"> Enganche a aro metálico</label>
+            <div id="ring-clip-settings" hidden>
+              <div class="fields border-note">
+                <label>Diámetro exterior del aro<span class="number"><input id="ring-diameter" type="number" min="25" max="1000" step="0.1" value="300"><span>mm</span></span></label>
+                <label>Hueco del clip<span class="number"><input id="ring-hole" type="number" min="3.4" max="4.3" step="0.05" value="3.7"><span>mm</span></span></label>
+                <label>Clips por sector<span class="number"><input id="ring-count" type="number" min="1" max="4" step="1" value="1"></span></label>
+                <label>Desplazamiento<span class="number"><input id="ring-shift" type="number" min="-100" max="100" step="0.5" value="0"><span>mm</span></span></label>
+              </div>
+              <label class="photo-layout border-note">Borde <select id="ring-edge"><option value="top">Superior</option><option value="bottom">Inferior</option><option value="both">Ambos</option></select></label>
+              <label class="photo-layout">Posición del clip <select id="ring-placement"><option value="inside">Oculto tras el borde</option><option value="outside">Por fuera del canto</option></select></label>
+              <p id="ring-status" class="control-note border-note" role="status" hidden></p>
+              <div class="mount-actions">
+                <button id="ring-match" type="button">Ajustar pantalla al aro</button>
+                <button id="ring-trial-export" type="button">Exportar tramo de prueba</button>
+                <button id="ring-look" type="button">Mirar enganches</button>
+              </div>
+              <label class="check"><input id="ring-highlight" type="checkbox" checked> Resaltar enganches en 3D</label>
+              <label class="check"><input id="ring-preview" type="checkbox"> Ver tramo de prueba en 3D</label>
+            </div>
+          </div>
           <div class="mount-actions"><button id="modular-export" type="button">Descargar piezas ZIP</button></div>
         </div>
       </section>

@@ -58,14 +58,22 @@ En **Borde perimetral**, deja desactivado **Ajustar bordes por separado** para u
 
 ## Pantallas cilíndricas por piezas
 
-En **Cilíndrica**, activa **Pantalla por piezas** e indica el diámetro interior, el alto y el volumen útil de tu impresora. Con el número de sectores en 0, el editor calcula los sectores y las filas que caben. Las líneas del visor indican dónde quedarán las juntas.
+En **Cilíndrica**, activa **Pantalla por piezas** e indica el diámetro interior, el alto y el volumen útil de tu impresora. Con el número de sectores en 0, el editor calcula los sectores y las filas que caben. El visor coloca las mallas de los sectores en su posición de montaje.
 
 Descarga el ZIP y abre cada STL en el laminador. Para una pantalla de 500 mm de diámetro interior y 180 mm de alto en una impresora de 220 × 220 × 220 mm, el editor propone 8 sectores de una fila. Abrir el ZIP no requiere conexión. Los refuerzos son piezas curvas que se pegan por el interior sobre uniones a tope. El ZIP incluye un cupón para imprimir dos veces y comprobar el ajuste con un refuerzo. Usa una base o estructura independiente para el portalámparas. El ajuste y la resistencia deben comprobarse con el material y la impresora finales.
 
-Para generar cantos tipo puzle, activa **Cantos tipo puzle**. Puedes introducir el diámetro o la circunferencia interior, el alto, las dimensiones útiles de la impresora, el ancho máximo del sector antes de girarlo, el tamaño de la pestaña y la holgura. Con sectores en 0, se comparan combinaciones de sectores y filas, incluida la rotación en la cama, y se elige la de menos piezas que respeta los límites de este despiece. El ZIP contiene dos STL de prueba y las piezas numeradas. Las líneas del visor marcan dónde se divide la pantalla. Abre los STL para ver los cantos reales.
+Para generar cantos tipo puzle, activa **Cantos tipo puzle**. Puedes introducir el diámetro o la circunferencia interior, el alto, las dimensiones útiles de la impresora, el ancho máximo del sector antes de girarlo, el tamaño de la pestaña y la holgura. Con sectores en 0, se comparan combinaciones de sectores y filas, incluida la rotación en la cama, y se elige la de menos piezas que respeta los límites de este despiece. El ZIP contiene dos STL de prueba y las piezas numeradas. El visor muestra los cantos y los clips de las mallas que se exportan. Activa **Separar las piezas en la vista** para inspeccionar las uniones. Este ajuste visual no modifica los STL.
 
 La configuración inicial usa 220 × 220 × 220 mm de volumen y limita el ancho del sector a 210 mm. Prueba los dos cupones con tu filamento y con la lámpara encendida. La holgura, la visibilidad de las juntas y los soportes en los salientes se comprueban en la impresión física y en el laminador.
 
 En las formas poligonales, cada foto se encuadra según el ancho real y el alto de su cara. Por defecto, **Llenar cara** cubre la superficie con un recorte centrado. Usa los controles de posición y zoom para decidir qué parte queda visible. Elige **Foto completa** si prefieres conservar toda la imagen con márgenes. Cada cara conserva sus propios ajustes.
 
 En todas las geometrías, usa **Encuadre**, **Posición horizontal**, **Posición vertical** y **Zoom** sobre la foto seleccionada. El modo **Llenar espacio** recorta para cubrir la superficie y **Foto completa** conserva la imagen con margen. En el cono y los recipientes el encuadre sigue la variación del diámetro.
+
+### Enganche al aro metálico
+
+En **Pantalla por piezas → Cantos tipo puzle**, activa **Enganche a aro metálico**. La configuración inicial usa un aro exterior de 300 mm y un hueco de 3,70 mm, con la abertura de 3,08 mm de los clips ya probados. Elige el borde, la cantidad de clips por sector y su desplazamiento. La pantalla debe tener un diámetro cercano al del aro para que los clips puedan salir directamente de su canto.
+
+**Ver tramo de prueba en 3D** y **Exportar tramo de prueba** permiten inspeccionar el clip integrado. Al exportar la pantalla, las pestañas se integran en la malla de sus sectores exteriores. Prueba el tramo en la lámpara apagada y fría. La vista previa y el STL no validan la resistencia al peso o al calor.
+
+**Oculto tras el borde** coloca el enganche hacia el interior, sin aumentar la altura de la pantalla. **Ajustar pantalla al aro** deja la separación necesaria para que el clip quepa entre el alambre y la pared. Para el aro de 300 mm propone 306 mm de diámetro interior de pantalla. El modo **Por fuera del canto** sigue disponible.
