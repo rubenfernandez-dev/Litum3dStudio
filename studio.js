@@ -185,7 +185,10 @@ function showPhoto() {
   $("invert").disabled = !photo;
   $("image-editor").hidden = !photo;
   $("photo-fit-field").hidden = shape !== "polygon";
-  $("photo-fit").value = photo?.fit ?? "contain";
+  $("photo-position").hidden = shape !== "polygon";
+  $("photo-fit").value = photo?.fit ?? "cover";
+  $("photo-x").value = photo?.positionX ?? 0;
+  $("photo-y").value = photo?.positionY ?? 0;
   const thumb = $("thumb");
   const preview = thumb.getContext("2d");
   preview.fillStyle = "#101110";
@@ -202,16 +205,19 @@ function showPhoto() {
     const height = Math.min(thumb.height, thumb.width / aspect);
     const width = height * aspect;
     const left = (thumb.width - width) / 2, top = (thumb.height - height) / 2;
-    const fit = shape === "polygon" && photo.fit === "cover" ? Math.max : Math.min;
+    const polygon = shape === "polygon";
+    const fit = polygon && photo.fit !== "contain" ? Math.max : Math.min;
     const scale = fit(width / bitmap.width, height / bitmap.height) * photo["photo-zoom"] / 100;
+    const panX = polygon ? (photo.positionX ?? 0) * Math.max(0, bitmap.width * scale - width) / 200 : 0;
+    const panY = polygon ? (photo.positionY ?? 0) * Math.max(0, bitmap.height * scale - height) / 200 : 0;
     preview.save();
     preview.beginPath();
     preview.rect(left, top, width, height);
     preview.clip();
     preview.fillStyle = "#fff";
     preview.fillRect(left, top, width, height);
-    preview.drawImage(bitmap, (thumb.width - bitmap.width * scale) / 2,
-      (thumb.height - bitmap.height * scale) / 2, bitmap.width * scale, bitmap.height * scale);
+    preview.drawImage(bitmap, (thumb.width - bitmap.width * scale) / 2 - panX,
+      (thumb.height - bitmap.height * scale) / 2 - panY, bitmap.width * scale, bitmap.height * scale);
     preview.restore();
   }
   for (const id of photoControls) {
@@ -260,9 +266,16 @@ function samplePhoto(index, u, v, aspect = null, widthScale = 1, allowCrop = fal
   const raster = photo.raster;
   const zoom = photo["photo-zoom"] / 100;
   const ratio = aspect ? aspect / (raster.width / raster.height) : 1;
-  const fit = allowCrop && photo.fit === "cover" ? Math.min : Math.max;
-  u = 0.5 + (u - 0.5) * fit(1, ratio) * widthScale / zoom;
-  v = 0.5 + (v - 0.5) * fit(1, 1 / ratio) / zoom;
+  const fit = allowCrop && photo.fit !== "contain" ? Math.min : Math.max;
+  const spanX = fit(1, ratio) * widthScale / zoom, spanY = fit(1, 1 / ratio) / zoom;
+  const panX = allowCrop ? (photo.positionX ?? 0) * Math.max(0, 1 - spanX) / 200 : 0;
+  const panY = allowCrop ? (photo.positionY ?? 0) * Math.max(0, 1 - spanY) / 200 : 0;
+  u = 0.5 + (u - 0.5) * spanX + panX;
+  v = 0.5 + (v - 0.5) * spanY + panY;
+  if (allowCrop && photo.fit !== "contain" && zoom >= 1) {
+    u = Math.max(0, Math.min(1, u));
+    v = Math.max(0, Math.min(1, v));
+  }
   if (u < 0 || v < 0 || u > 1 || v > 1) return 1;
   const x = u * (raster.width - 1), y = v * (raster.height - 1);
   const ix = Math.floor(x), iy = Math.floor(y);
@@ -872,6 +885,15 @@ $("photo-fit").onchange = event => {
   showPhoto();
   regenerate();
 };
+for (const [id, key] of [["photo-x", "positionX"], ["photo-y", "positionY"]]) {
+  $(id).oninput = event => {
+    const photo = photos[activePhoto];
+    if (!photo) return;
+    photo[key] = event.target.valueAsNumber;
+    showPhoto();
+    regenerate();
+  };
+}
 $("rotate-image").onclick = () => {
   const photo = photos[activePhoto];
   photo.rotation = (photo.rotation + 1) % 4;
@@ -884,7 +906,7 @@ $("mirror-image").onclick = () => {
 };
 $("reset-image").onclick = () => {
   for (const id of photoControls) $(id).value = $(id).defaultValue;
-  Object.assign(photos[activePhoto], { rotation: 0, mirrored: false, fit: "contain" });
+  Object.assign(photos[activePhoto], { rotation: 0, mirrored: false, fit: "cover", positionX: 0, positionY: 0 });
   $("invert").checked = false;
   editImage();
 };
