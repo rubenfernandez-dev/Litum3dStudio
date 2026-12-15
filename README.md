@@ -75,3 +75,5 @@ En todas las geometrías, usa **Encuadre**, **Posición horizontal**, **Posició
 En **Pantalla por piezas → Cantos tipo puzle**, activa **Enganche a aro metálico**. La configuración inicial usa un aro exterior de 300 mm y un hueco de 3,70 mm, con la abertura de 3,08 mm de los clips ya probados. Elige el borde, la cantidad de clips por sector y su desplazamiento. La pantalla debe tener un diámetro cercano al del aro para que los clips puedan salir directamente de su canto.
 
 **Ver tramo de prueba en 3D** y **Exportar tramo de prueba** permiten inspeccionar el clip integrado. Al exportar la pantalla, las pestañas se integran en la malla de sus sectores exteriores. Prueba el tramo en la lámpara apagada y fría. La vista previa y el STL no validan la resistencia al peso o al calor.
+
+**Oculto tras el borde** coloca el enganche hacia el interior, sin aumentar la altura de la pantalla. **Ajustar pantalla al aro** deja la separación necesaria para que el clip quepa entre el alambre y la pared. Para el aro de 300 mm propone 306 mm de diámetro interior de pantalla. El modo **Por fuera del canto** sigue disponible.

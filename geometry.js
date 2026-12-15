@@ -342,13 +342,17 @@ const LithoGeometry = (() => {
     ];
   }
 
-  function ringClipProfile(shadeDiameter, ringDiameter, hole) {
+  function ringClipProfile(shadeDiameter, ringDiameter, hole, placement = "outside") {
     const center = (ringDiameter - shadeDiameter - 3.5) / 2;
     if (center < -12 || center > 3) throw new Error("El aro queda demasiado lejos del canto. Acerca el diámetro de la pantalla al del aro.");
     const inner = hole / 2, outer = inner + 1.4;
     const lip = Math.asin(3.08 / hole);
     const lower = -Math.PI + lip, upper = Math.PI - lip;
-    const elevation = outer + 1.6;
+    const recessed = placement === "inside";
+    if (recessed && center + outer > -0.6) {
+      throw new Error("Para ocultar la pestaña, aumenta el diámetro de la pantalla. Usa Ajustar pantalla al aro.");
+    }
+    const elevation = recessed ? -outer - 1.15 : outer + 1.6;
     function arc(radius, start, end) {
       const steps = Math.ceil(Math.abs(end - start) * 7);
       return Array.from({ length: steps + 1 }, (_, index) => {
@@ -356,12 +360,17 @@ const LithoGeometry = (() => {
         return [center + radius * Math.cos(angle), elevation + radius * Math.sin(angle)];
       });
     }
-    const profile = [
+    const profile = recessed ? [
+      [-0.9, 0],
+      ...arc(outer, 0.95, upper),
+      ...arc(inner, upper, lower),
+      ...arc(outer, lower, 0.35)
+    ] : [
       ...arc(outer, -1.12, upper),
       ...arc(inner, upper, lower),
       ...arc(outer, lower, -2.02)
     ];
-    return { profile, rise: elevation + outer, reach: outer + Math.abs(center) };
+    return { profile, rise: recessed ? 0 : elevation + outer, reach: outer + Math.abs(center), inset: recessed ? 0.85 : 0 };
   }
 
   function clipIntervals(plan, row) {
@@ -452,7 +461,9 @@ const LithoGeometry = (() => {
       const angle=angleAt(u);
       for(const [layer,r] of [radius+thickness,radius].entries()) {
         const x=Math.sin(angle)*r,z=Math.cos(angle)*r;
-        vertices.set([x,v,z,thickness],(layer*points.length+i)*4);
+        const inset = layer && plan.ring?.inset && clips.some(clip =>
+          v===clip.y && u>=clip.from-1e-7 && u<=clip.to+1e-7) ? plan.ring.inset : 0;
+        vertices.set([x,v+(v===0?inset:-inset),z,thickness],(layer*points.length+i)*4);
       }
     }
     const offset=points.length;
@@ -463,7 +474,7 @@ const LithoGeometry = (() => {
       const [u,y]=points[index];
       const direction=y===0?-1:1;
       const angle=angleAt(u);
-      const profile=[[vertices[index*4+3],0],...plan.ring.profile,[0,0]];
+      const profile=[[vertices[index*4+3],0],...plan.ring.profile,[0,-plan.ring.inset]];
       const ids=[index];
       for (const [radial, rise] of plan.ring.profile) {
         ids.push(vertices.length/4+clipVertices.length/4);

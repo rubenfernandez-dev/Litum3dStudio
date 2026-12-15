@@ -383,7 +383,7 @@ function modularSettings(options) {
       return input.valueAsNumber;
     });
     const edge = $("ring-edge").value;
-    const ring = { ...LithoGeometry.ringClipProfile(options.width, diameter, hole), edge, count, shift };
+    const ring = { ...LithoGeometry.ringClipProfile(options.width, diameter, hole, $("ring-placement").value), edge, count, shift };
     const extraHeight = ring.rise * (edge === "both" ? 2 : 1);
     const plan = LithoGeometry.puzzlePlan(options, x - ring.reach, y - ring.reach, z - extraHeight, sectors, { limit, tab, gap });
     plan.ring = ring;
@@ -760,7 +760,8 @@ $("preset-form").onsubmit = event => {
       name, shape, lamp, backlight, border: $("border-enabled").checked,
       independentBorders: $("border-independent").checked, edges, photoPositions,
       modular: modularActive(), puzzle: $("modular-puzzle").checked,
-      ringClip: $("ring-clip-enabled").checked, ringEdge: $("ring-edge").value, values
+      ringClip: $("ring-clip-enabled").checked, ringEdge: $("ring-edge").value,
+      ringPlacement: $("ring-placement").value, values
     };
     if (previous < 0) presets.push(preset);
     else presets[previous] = preset;
@@ -782,6 +783,7 @@ $("preset-load").onclick = () => {
     for (const id of ringFields) $(id).value = preset.values[id] ?? $(id).defaultValue;
     $("ring-clip-enabled").checked = preset.ringClip === true;
     $("ring-edge").value = preset.ringEdge ?? "top";
+    $("ring-placement").value = preset.ringPlacement ?? (preset.ringClip ? "outside" : "inside");
     $("ring-preview").checked = false;
     for (const id of [...borderFields, ...edgeMeasureFields, ...shapeFields]) $(id).value = preset.values[id] ?? $(id).defaultValue;
     $("border-independent").checked = preset.independentBorders === true;
@@ -912,9 +914,11 @@ for (const id of ["border-enabled", ...borderFields, ...edgeMeasureFields, ...bo
   $(id).addEventListener("input", regenerate);
 }
 for (const id of ["modular-enabled", "modular-puzzle", ...modularFields]) $(id).addEventListener("input", regenerate);
-for (const id of ["ring-clip-enabled", "ring-edge", "ring-preview", ...ringFields]) $(id).addEventListener("input", regenerate);
+for (const id of ["ring-clip-enabled", "ring-edge", "ring-placement", "ring-preview", ...ringFields]) $(id).addEventListener("input", regenerate);
 $("ring-match").onclick = () => {
-  $("width").value = $("ring-diameter").value;
+  const diameter = $("ring-diameter").valueAsNumber;
+  if (!Number.isFinite(diameter)) return;
+  $("width").value = diameter + ($("ring-placement").value === "inside" ? 6 : 0);
   regenerate();
 };
 $("modular-circumference").addEventListener("input", event => {
