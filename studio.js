@@ -451,7 +451,8 @@ function updateModular(options) {
     $("ring-look").disabled = !plan.ring || !renderer;
     if (plan.ring) {
       const clips = plan.sectors * plan.ring.count * (plan.ring.edge === "both" ? 2 : 1);
-      ringStatus.textContent = clips + " pestañas en la pantalla montada. Mira el borde desde el interior.";
+      const edgeLabel = { top: "arriba", bottom: "abajo", both: "repartidas entre arriba y abajo" };
+      ringStatus.textContent = clips + " pestañas " + edgeLabel[plan.ring.edge] + ". Mira el borde desde el interior.";
       ringStatus.hidden = false;
       if (viewedRingEdge !== plan.ring.edge) {
         viewedRingEdge = plan.ring.edge;
