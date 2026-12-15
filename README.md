@@ -76,4 +76,4 @@ En **Pantalla por piezas → Cantos tipo puzle**, activa **Enganche a aro metál
 
 **Ver tramo de prueba en 3D** y **Exportar tramo de prueba** permiten inspeccionar el clip integrado. Al exportar la pantalla, las pestañas se integran en la malla de sus sectores exteriores. Prueba el tramo en la lámpara apagada y fría. La vista previa y el STL no validan la resistencia al peso o al calor.
 
-**Oculto tras el borde** coloca el enganche hacia el interior, sin aumentar la altura de la pantalla. **Ajustar pantalla al aro** deja la separación necesaria para que el clip quepa entre el alambre y la pared. Para el aro de 300 mm propone 306 mm de diámetro interior de pantalla. El modo **Por fuera del canto** sigue disponible.
+**Oculto tras el borde** coloca el enganche hacia el interior, sin aumentar la altura de la pantalla. El clip oculto nace directamente de la cara interior de la pantalla, sin una lengüeta entre ambos. **Ajustar pantalla** calcula el diámetro de contacto. Para el aro de 300 mm y un hueco de 3,70 mm, propone 302 mm de diámetro interior de pantalla. El modo **Por fuera del canto** sigue disponible.

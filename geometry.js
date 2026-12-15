@@ -342,6 +342,11 @@ const LithoGeometry = (() => {
     ];
   }
 
+  function ringClipScreenDiameter(ringDiameter, hole, placement) {
+    const allowance = placement === "inside" ? hole - 1.7 : 0;
+    return Math.round((ringDiameter + allowance) * 10) / 10;
+  }
+
   function ringClipProfile(shadeDiameter, ringDiameter, hole, placement = "outside") {
     const center = (ringDiameter - shadeDiameter - 3.5) / 2;
     if (center < -12 || center > 3) throw new Error("El aro queda demasiado lejos del canto. Acerca el diámetro de la pantalla al del aro.");
@@ -349,10 +354,12 @@ const LithoGeometry = (() => {
     const lip = Math.asin(3.08 / hole);
     const lower = -Math.PI + lip, upper = Math.PI - lip;
     const recessed = placement === "inside";
-    if (recessed && center + outer > -0.6) {
-      throw new Error("Para ocultar la pestaña, aumenta el diámetro de la pantalla. Usa Ajustar pantalla al aro.");
+    const overlap = center + outer;
+    if (recessed && (overlap < 0.2 || overlap > 1.05)) {
+      throw new Error("Para unir el clip directamente al borde, usa el botón Ajustar pantalla.");
     }
-    const elevation = recessed ? -outer - 1.15 : outer + 1.6;
+    const elevation = recessed ? -outer : outer + 1.6;
+    const contact = recessed ? Math.acos(-center / outer) : 0;
     function arc(radius, start, end) {
       const steps = Math.ceil(Math.abs(end - start) * 7);
       return Array.from({ length: steps + 1 }, (_, index) => {
@@ -361,16 +368,17 @@ const LithoGeometry = (() => {
       });
     }
     const profile = recessed ? [
-      [-0.9, 0],
-      ...arc(outer, 0.95, upper),
+      [0, 0],
+      ...arc(outer, contact, upper),
       ...arc(inner, upper, lower),
-      ...arc(outer, lower, 0.35)
+      ...arc(outer, lower, -contact).slice(0, -1)
     ] : [
       ...arc(outer, -1.12, upper),
       ...arc(inner, upper, lower),
       ...arc(outer, lower, -2.02)
     ];
-    return { profile, rise: recessed ? 0 : elevation + outer, reach: outer + Math.abs(center), inset: recessed ? 0.85 : 0 };
+    return { profile, rise: recessed ? 0 : elevation + outer, reach: outer + Math.abs(center),
+      inset: recessed ? outer * (1 + Math.sin(contact)) : 0 };
   }
 
   function clipIntervals(plan, row) {
@@ -557,6 +565,6 @@ const LithoGeometry = (() => {
     return { vertices, triangles, options, bedY };
   }
 
-  return { profiles, build, borderRamp, surfaceWidth, stl, modularPlan, modularPiece, modularClip, modularCoupon, puzzlePlan, puzzlePiece, ringClipProfile, clipIntervals, assembleModular };
+  return { profiles, build, borderRamp, surfaceWidth, stl, modularPlan, modularPiece, modularClip, modularCoupon, puzzlePlan, puzzlePiece, ringClipProfile, ringClipScreenDiameter, clipIntervals, assembleModular };
 })();
 if (typeof module !== "undefined") module.exports = LithoGeometry;

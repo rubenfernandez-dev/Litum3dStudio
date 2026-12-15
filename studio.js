@@ -416,7 +416,7 @@ function updateModular(options) {
   ringStatus.hidden = true;
   ringStatus.removeAttribute("data-invalid");
   const diameter = $("ring-diameter").valueAsNumber;
-  const target = diameter + ($("ring-placement").value === "inside" ? 6 : 0);
+  const target = LithoGeometry.ringClipScreenDiameter(diameter, $("ring-hole").valueAsNumber, $("ring-placement").value);
   $("ring-match").textContent = Number.isFinite(target) ?
     "Ajustar pantalla a " + target.toLocaleString("es", {maximumFractionDigits: 1}) + " mm" : "Ajustar pantalla al aro";
   $("ring-clip-panel").hidden = !puzzle;
@@ -992,7 +992,8 @@ $("ring-look").onclick = aimAtRing;
 $("ring-match").onclick = () => {
   const diameter = $("ring-diameter").valueAsNumber;
   if (!Number.isFinite(diameter)) return;
-  $("width").value = diameter + ($("ring-placement").value === "inside" ? 6 : 0);
+  const target = LithoGeometry.ringClipScreenDiameter(diameter, $("ring-hole").valueAsNumber, $("ring-placement").value);
+  if (Number.isFinite(target)) $("width").value = target;
   regenerate();
 };
 $("modular-circumference").addEventListener("input", event => {
