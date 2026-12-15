@@ -67,3 +67,5 @@ Para generar cantos tipo puzle, activa **Cantos tipo puzle**. Puedes introducir 
 La configuración inicial usa 220 × 220 × 220 mm de volumen y limita el ancho del sector a 210 mm. Prueba los dos cupones con tu filamento y con la lámpara encendida. La holgura, la visibilidad de las juntas y los soportes en los salientes se comprueban en la impresión física y en el laminador.
 
 En las formas poligonales, cada foto se encuadra según el ancho real y el alto de su cara. Por defecto, **Llenar cara** cubre la superficie con un recorte centrado. Usa los controles de posición y zoom para decidir qué parte queda visible. Elige **Foto completa** si prefieres conservar toda la imagen con márgenes. Cada cara conserva sus propios ajustes.
+
+En todas las geometrías, usa **Encuadre**, **Posición horizontal**, **Posición vertical** y **Zoom** sobre la foto seleccionada. El modo **Llenar espacio** recorta para cubrir la superficie y **Foto completa** conserva la imagen con margen. En el cono y los recipientes el encuadre sigue la variación del diámetro.

@@ -14,7 +14,7 @@ const LithoGeometry = (() => {
   function vessel(label, icon, variants) {
     const defaultVariant = Object.keys(variants)[0];
     return {
-      label, icon, closed: true, field: "base-thickness", preserveAspect: true, floor: true, variants,
+      label, icon, closed: true, field: "base-thickness", floor: true, variants,
       point(u, v, thickness, options) {
         const variant = Object.hasOwn(variants, options.variant) ? options.variant : defaultVariant;
         return roundPoint(u, v, thickness, options, variants[variant].scale(v));
@@ -26,10 +26,10 @@ const LithoGeometry = (() => {
   const profiles = {
     flat: { label: "Plana", icon: "▱", closed: false,
       point: (u, v, t, o) => [(u - 0.5) * o.width, (v - 0.5) * o.height, t] },
-    cylinder: { label: "Cilíndrica", icon: "◉", closed: true, preserveAspect: true, point: roundPoint },
+    cylinder: { label: "Cilíndrica", icon: "◉", closed: true, point: roundPoint },
     cone: { label: "Cónica", icon: "△", closed: true, field: "top",
       point: (u, v, t, o) => roundPoint(u, v, t, o, 1 - v * (1 - o.top / 100)) },
-    polygon: { label: "Poligonal", icon: "⬡", closed: true, field: "sides", preserveAspect: true,
+    polygon: { label: "Poligonal", icon: "⬡", closed: true, field: "sides",
       surfaceWidth: o => o.sides * o.width * Math.sin(Math.PI / o.sides),
       segments: (count, o) => Math.ceil(count / o.sides) * o.sides,
       point(u, v, t, o) {
@@ -45,7 +45,7 @@ const LithoGeometry = (() => {
           radius * (Math.cos(a) * (1 - fraction) + Math.cos(b) * fraction)
         ];
       } },
-    arc: { label: "Arco", icon: "◠", closed: false, field: "arc-angle", preserveAspect: true,
+    arc: { label: "Arco", icon: "◠", closed: false, field: "arc-angle",
       surfaceWidth: o => Math.PI * o.width * o["arc-angle"] / 360,
       point: (u, v, t, o) => roundPoint(u, v, t, o, 1, tau * o["arc-angle"] / 360) },
     candle: vessel("Portavelas", "⊔", {

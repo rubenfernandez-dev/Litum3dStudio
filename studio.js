@@ -147,11 +147,15 @@ function panelCount() {
   return shape === "polygon" ? polygonFaces : 1;
 }
 
+function defaultPhotoFit(shape) {
+  return shape === "polygon" ? "cover" : "contain";
+}
+
 function photoLayout(options) {
   const profile = profiles[options.shape];
-  if (!profile.preserveAspect) return null;
+  const defaultFit = defaultPhotoFit(options.shape);
   const span = surfaceWidth(options) / options.panels;
-  if (!profile.floor) return { aspect: span / options.height };
+  if (!profile.floor && options.shape !== "cone") return { aspect: span / options.height, defaultFit };
 
   // The vessel widens and narrows. Measure along its side and fit to the
   // narrowest row so a photo at 100% stays inside its position.
@@ -162,15 +166,18 @@ function photoLayout(options) {
     lengths.push(lengths[row - 1] + Math.hypot(options.height / steps, radii[row] - radii[row - 1]));
   }
   const minimum = Math.min(...radii);
+  const maximum = Math.max(...radii);
   const total = lengths[steps];
   return {
+    defaultFit,
     aspect: span * (minimum / (options.width / 2)) / total,
+    coverAspect: span * (maximum / (options.width / 2)) / total,
     map(v) {
       const row = v * steps;
       const index = Math.min(steps - 1, Math.floor(row)), fraction = row - index;
       const radius = radii[index] + (radii[index + 1] - radii[index]) * fraction;
       const length = lengths[index] + (lengths[index + 1] - lengths[index]) * fraction;
-      return { v: length / total, widthScale: radius / minimum };
+      return { v: length / total, widthScale: radius / minimum, coverWidthScale: radius / maximum };
     }
   };
 }
@@ -184,9 +191,9 @@ function showPhoto() {
   $("invert").checked = photo?.invert ?? false;
   $("invert").disabled = !photo;
   $("image-editor").hidden = !photo;
-  $("photo-fit-field").hidden = shape !== "polygon";
-  $("photo-position").hidden = shape !== "polygon";
-  $("photo-fit").value = photo?.fit ?? "cover";
+  const fitMode = photo?.fit ?? defaultPhotoFit(shape);
+  $("photo-fit").value = fitMode;
+  $("photo-fit").options[0].text = shape === "polygon" ? "Llenar cara" : "Llenar espacio";
   $("photo-x").value = photo?.positionX ?? 0;
   $("photo-y").value = photo?.positionY ?? 0;
   const thumb = $("thumb");
@@ -196,20 +203,20 @@ function showPhoto() {
   if (photo) {
     const bitmap = photo.preview;
     const originalAspect = bitmap.width / bitmap.height;
-    const fitted = photoLayout({
+    const layout = photoLayout({
       shape, width: $("width").valueAsNumber, height: $("height").valueAsNumber,
       panels: panelCount(), sides: polygonFaces, "arc-angle": $("arc-angle").valueAsNumber,
-      variant: $(shape + "-profile")?.value
-    })?.aspect;
+      variant: $(shape + "-profile")?.value, top: $("top").valueAsNumber
+    });
+    const fitted = fitMode === "cover" ? layout.coverAspect ?? layout.aspect : layout.aspect;
     const aspect = fitted > 0 && Number.isFinite(fitted) ? fitted : originalAspect;
     const height = Math.min(thumb.height, thumb.width / aspect);
     const width = height * aspect;
     const left = (thumb.width - width) / 2, top = (thumb.height - height) / 2;
-    const polygon = shape === "polygon";
-    const fit = polygon && photo.fit !== "contain" ? Math.max : Math.min;
+    const fit = fitMode === "cover" ? Math.max : Math.min;
     const scale = fit(width / bitmap.width, height / bitmap.height) * photo["photo-zoom"] / 100;
-    const panX = polygon ? (photo.positionX ?? 0) * Math.max(0, bitmap.width * scale - width) / 200 : 0;
-    const panY = polygon ? (photo.positionY ?? 0) * Math.max(0, bitmap.height * scale - height) / 200 : 0;
+    const panX = (photo.positionX ?? 0) * Math.max(0, bitmap.width * scale - width) / 200;
+    const panY = (photo.positionY ?? 0) * Math.max(0, bitmap.height * scale - height) / 200;
     preview.save();
     preview.beginPath();
     preview.rect(left, top, width, height);
@@ -260,19 +267,22 @@ function renderSlots() {
   showPhoto();
 }
 
-function samplePhoto(index, u, v, aspect = null, widthScale = 1, allowCrop = false) {
+function samplePhoto(index, u, v, layout, mapped) {
   const photo = photos[index];
   if (!photo) return 1;
   const raster = photo.raster;
   const zoom = photo["photo-zoom"] / 100;
-  const ratio = aspect ? aspect / (raster.width / raster.height) : 1;
-  const fit = allowCrop && photo.fit !== "contain" ? Math.min : Math.max;
+  const cover = (photo.fit ?? layout.defaultFit) === "cover";
+  const aspect = cover ? layout.coverAspect ?? layout.aspect : layout.aspect;
+  const widthScale = (cover ? mapped?.coverWidthScale : mapped?.widthScale) ?? 1;
+  const ratio = aspect / (raster.width / raster.height);
+  const fit = cover ? Math.min : Math.max;
   const spanX = fit(1, ratio) * widthScale / zoom, spanY = fit(1, 1 / ratio) / zoom;
-  const panX = allowCrop ? (photo.positionX ?? 0) * Math.max(0, 1 - spanX) / 200 : 0;
-  const panY = allowCrop ? (photo.positionY ?? 0) * Math.max(0, 1 - spanY) / 200 : 0;
+  const panX = (photo.positionX ?? 0) * Math.max(0, 1 - spanX) / 200;
+  const panY = (photo.positionY ?? 0) * Math.max(0, 1 - spanY) / 200;
   u = 0.5 + (u - 0.5) * spanX + panX;
   v = 0.5 + (v - 0.5) * spanY + panY;
-  if (allowCrop && photo.fit !== "contain" && zoom >= 1) {
+  if (cover && zoom >= 1) {
     u = Math.max(0, Math.min(1, u));
     v = Math.max(0, Math.min(1, v));
   }
@@ -292,20 +302,16 @@ function sample(u, v, options, layout = photoLayout(options)) {
   const count = options.panels;
   const mapped = layout?.map?.(v);
   const row = mapped?.v ?? v;
-  const widthScale = mapped?.widthScale ?? 1;
-  const aspect = layout?.aspect;
-  const allowCrop = options.shape === "polygon";
-  if (count === 1) return samplePhoto(0, u, row, aspect, widthScale);
+  if (count === 1) return samplePhoto(0, u, row, layout, mapped);
   const section = u * count;
   const seam = Math.round(section);
   if (Math.abs(section - seam) < 1e-8 &&
       (profiles[options.shape].closed || (seam > 0 && seam < count))) {
     const left = (seam + count - 1) % count;
-    return (samplePhoto(left, 1, row, aspect, widthScale, allowCrop) +
-      samplePhoto(seam % count, 0, row, aspect, widthScale, allowCrop)) / 2;
+    return (samplePhoto(left, 1, row, layout, mapped) + samplePhoto(seam % count, 0, row, layout, mapped)) / 2;
   }
   const index = Math.min(count - 1, Math.floor(section));
-  return samplePhoto(index, section - index, row, aspect, widthScale, allowCrop);
+  return samplePhoto(index, section - index, row, layout, mapped);
 }
 
 function buildPhotoMesh(options, resolution, connection) {
@@ -825,7 +831,7 @@ for (const id of [...controls, ...shapeFields]) $(id).addEventListener("input", 
     polygonFaces = $("sides").valueAsNumber;
     renderSlots();
   }
-  if (profiles[shape].preserveAspect && ["width", "height", "arc-angle"].includes(id)) showPhoto();
+  if (["width", "height", "top", "arc-angle"].includes(id)) showPhoto();
   regenerate();
 });
 $("flat-photos").onchange = () => { renderSlots(); regenerate(); };
@@ -906,7 +912,7 @@ $("mirror-image").onclick = () => {
 };
 $("reset-image").onclick = () => {
   for (const id of photoControls) $(id).value = $(id).defaultValue;
-  Object.assign(photos[activePhoto], { rotation: 0, mirrored: false, fit: "cover", positionX: 0, positionY: 0 });
+  Object.assign(photos[activePhoto], { rotation: 0, mirrored: false, fit: undefined, positionX: 0, positionY: 0 });
   $("invert").checked = false;
   editImage();
 };
